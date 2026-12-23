@@ -86,8 +86,12 @@ the icon, signed with a Developer ID and hardened runtime:
 
 ```
 ./package.sh                        # build + Developer ID sign + verify
+./package.sh --dmg                  # ... and a DMG, not notarized
 ./package.sh --notarize <profile>   # ... then notarize, staple, and make a DMG
 ```
+
+A fork sets its own certificate and bundle id through `IDENTITY` and `BUNDLE_ID`;
+`IDENTITY=-` signs ad hoc, without a certificate.
 
 Notarization needs an Apple notary credential stored once as a keychain
 profile (either form works):

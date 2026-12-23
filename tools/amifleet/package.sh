@@ -3,8 +3,12 @@
 # and (with a notary profile) notarize + staple into a ready-to-ship DMG.
 #
 #   ./package.sh                 build + sign (Developer ID), verify
+#   ./package.sh --dmg           ... and pack a DMG that is not notarized
 #   ./package.sh --notarize <p>  ... then notarize with keychain profile <p>
 #                                    and staple; also builds a DMG
+#
+# For a fork, set your own certificate and bundle id (IDENTITY=- signs ad hoc):
+#   IDENTITY="Developer ID Application: You (TEAMID)" BUNDLE_ID=org.example.amifleet ./package.sh
 #
 # Set up the notary profile once (either credential works):
 #   xcrun notarytool store-credentials amifleet-notary \
@@ -14,15 +18,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 APP="amifleet"
-BUNDLE_ID="com.amiga-imager.amifleet"
+BUNDLE_ID="${BUNDLE_ID:-com.amiga-imager.amifleet}"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)"
 BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Info.plist)"
-IDENTITY="Developer ID Application: Thomas Luebker (Y38P2BJ4DM)"
+IDENTITY="${IDENTITY:-Developer ID Application: Thomas Luebker (Y38P2BJ4DM)}"
+TIMESTAMP="--timestamp"; [ "$IDENTITY" != "-" ] || TIMESTAMP="--timestamp=none"
 BUILD="build"
 APPDIR="$BUILD/$APP.app"
 
-NOTARIZE=""
-if [ "${1:-}" = "--notarize" ]; then NOTARIZE="${2:?need a keychain profile name}"; fi
+NOTARIZE=""; MAKE_DMG=""
+if [ "${1:-}" = "--dmg" ]; then MAKE_DMG=1; fi
+if [ "${1:-}" = "--notarize" ]; then NOTARIZE="${2:?need a keychain profile name}"; MAKE_DMG=1; fi
 
 echo "==> Clean"
 rm -rf "$BUILD"; mkdir -p "$APPDIR/Contents/MacOS" "$APPDIR/Contents/Resources"
@@ -72,9 +78,9 @@ cat > "$APPDIR/Contents/Info.plist" <<PLIST
 PLIST
 
 echo "==> Sign (Developer ID, hardened runtime, secure timestamp)"
-codesign --force --options runtime --timestamp \
+codesign --force --options runtime $TIMESTAMP \
     --sign "$IDENTITY" "$APPDIR/Contents/MacOS/$APP"
-codesign --force --options runtime --timestamp \
+codesign --force --options runtime $TIMESTAMP \
     --sign "$IDENTITY" "$APPDIR"
 echo "==> Verify signature"
 codesign --verify --deep --strict --verbose=2 "$APPDIR"
@@ -90,14 +96,16 @@ if [ -n "$NOTARIZE" ]; then
     xcrun stapler staple "$APPDIR"
     xcrun stapler validate "$APPDIR"
     spctl -a -vvv --type execute "$APPDIR"
+fi
 
+if [ -n "$MAKE_DMG" ]; then
     echo "==> DMG"
     DMG="$BUILD/$APP-$VERSION.dmg"
     STAGE="$BUILD/dmg"; rm -rf "$STAGE"; mkdir -p "$STAGE"
     cp -R "$APPDIR" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
     hdiutil create -volname "amifleet" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-    codesign --force --timestamp --sign "$IDENTITY" "$DMG"
-    xcrun stapler staple "$DMG" || echo "   (DMG staple optional)"
+    codesign --force $TIMESTAMP --sign "$IDENTITY" "$DMG"
+    if [ -n "$NOTARIZE" ]; then xcrun stapler staple "$DMG" || echo "   (DMG staple optional)"; fi
     echo "==> Shipped: $DMG"
 else
     echo "==> Signed app at $APPDIR (run with --notarize <profile> to notarize + DMG)"

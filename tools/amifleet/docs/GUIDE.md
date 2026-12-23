@@ -32,9 +32,10 @@ your machines.
    folder.
 2. Launch it from Applications. Because the app is signed and notarised by its
    developer, macOS opens it normally.
-   - *If you built it yourself and skipped notarisation,* macOS Gatekeeper will
-     block the first launch — right-click the app, choose **Open**, then
-     **Open** again in the dialog. You only do this once.
+   - *If the release notes say it is not notarised,* macOS blocks the first
+     launch. Close the message, open **System Settings → Privacy & Security**,
+     scroll down and click **Open Anyway** (up to macOS 14, right-click the app and
+     choose **Open** instead). You only do this once.
 
 ---
 
