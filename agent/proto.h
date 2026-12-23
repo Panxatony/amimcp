@@ -124,6 +124,10 @@
                          * renews a held lease or refreshes a queue place. */
 #define CMD_RELEASE 0x1C  /* empty. Gives the lease back, or leaves the queue. */
 #define CMD_LEASES  0x1D  /* empty. key=value lines: paused, holder, queue. */
+#define CMD_LOAD    0x1E  /* empty. key=value lines: uptime (seconds since boot)
+                           * and load (CPU, 0-100, since the previous LOAD).
+                           * The first LOAD starts the measurement and has no
+                           * load line; it ends when nobody asks any more. */
 #define CLAIM_PREEMPT 0x01  /* take the lease from a holder of LOWER priority;
                              * the holder goes back to the head of the queue
                              * and is told on its next request */
@@ -218,6 +222,6 @@
 #define SHOTF_HAM 0x01  /* HAM6 (depth 6) or HAM8 (depth 8): decode on the Mac */
 #define SHOTF_EHB 0x02  /* Extra Half-Brite: colours 32-63 are 0-31 halved */
 
-#define AMIAGENT_VERSION "0.17.1"
+#define AMIAGENT_VERSION "0.18.0"
 
 #endif /* AMIMCP_PROTO_H */

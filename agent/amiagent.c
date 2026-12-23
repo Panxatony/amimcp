@@ -41,6 +41,7 @@ typedef long ssize_t;
 #include <devices/newstyle.h>
 #include <dos/filehandler.h>
 #include <devices/input.h>
+#include <devices/timer.h>
 #include <devices/inputevent.h>
 #include <intuition/intuition.h>
 #include <intuition/intuitionbase.h>
@@ -55,6 +56,7 @@ typedef long ssize_t;
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/keymap.h>
+#include <proto/timer.h>
 #include <proto/icon.h>
 #include <proto/commodities.h>
 #include <libraries/commodities.h>
@@ -83,7 +85,7 @@ typedef long ssize_t;
  * "Version: ?" — which is what an icon-started agent looked like until now.
  * `used` keeps -Os from discarding a string nothing references. */
 static const char __attribute__((used)) verstag[] =
-    "$VER: amiagent " AMIAGENT_VERSION " (16.12.2026)";
+    "$VER: amiagent " AMIAGENT_VERSION " (23.12.2026)";
 
 #ifdef AMIAGENT_SSL
 #include <proto/amisslmaster.h>
@@ -1601,6 +1603,168 @@ static int do_list(int sock, const UBYTE *payload, ULONG len)
     return ok;
 }
 
+/* ------------------------------------------------------------------ *
+ * Uptime and CPU load
+ *
+ * AmigaOS keeps no idle time, so something has to notice when nobody else
+ * wants the CPU: a process at priority -128 that does nothing but read the
+ * E-Clock. Two readings close together mean it was left running in between -
+ * idle time. A longer gap means somebody else ran - busy. Because it measures
+ * time and does not count loops, there is nothing to calibrate and a fast CPU
+ * reads the same as a slow one. What it cannot see are interrupts shorter
+ * than the gap it tolerates; they count as idle.
+ *
+ * It keeps the CPU from resting, so it only exists while somebody asks: with
+ * no LOAD for LOAD_KEEP seconds it ends by itself.
+ * ------------------------------------------------------------------ */
+
+#define LOAD_KEEP 15            /* seconds the sampler outlives the last LOAD */
+#define LOAD_STALE 60           /* an older starting point is not worth using */
+
+struct Device *TimerBase = NULL;
+static struct MsgPort *g_tport = NULL;
+static struct timerequest *g_treq = NULL;
+
+static struct {
+    volatile LONG running;      /* cleared by the sampler as its last act */
+    volatile LONG stop;
+    volatile ULONG idle;        /* E-Clock ticks, wraps; differences count */
+    volatile ULONG asked;       /* low half of the E-Clock at the last LOAD */
+    struct Process *proc;
+    unsigned long long since;   /* where the current window started ... */
+    ULONG idle_since;           /* ... and `idle` at that moment */
+    LONG percent;               /* last result, -1 = none yet */
+} g_load;
+
+static int timer_open(void)
+{
+    if (g_treq) return 1;
+    g_tport = CreateMsgPort();
+    if (!g_tport) return 0;
+    g_treq = (struct timerequest *)CreateIORequest(g_tport, sizeof(struct timerequest));
+    if (!g_treq) { DeleteMsgPort(g_tport); g_tport = NULL; return 0; }
+    if (OpenDevice((STRPTR)TIMERNAME, UNIT_ECLOCK, (struct IORequest *)g_treq, 0)) {
+        DeleteIORequest((struct IORequest *)g_treq);
+        DeleteMsgPort(g_tport);
+        g_treq = NULL; g_tport = NULL;
+        return 0;
+    }
+    TimerBase = g_treq->tr_node.io_Device;
+    return 1;
+}
+
+static unsigned long long eclock(ULONG *freq)
+{
+    struct EClockVal v;
+    *freq = ReadEClock(&v);
+    return ((unsigned long long)v.ev_hi << 32) | v.ev_lo;
+}
+
+/* Seconds since the E-Clock started, which timer.device does at boot. Setting
+ * the date does not touch it. 0 = unknown. */
+static ULONG uptime_seconds(void)
+{
+    ULONG freq;
+    unsigned long long now;
+    if (!timer_open()) return 0;
+    now = eclock(&freq);
+    return freq ? (ULONG)(now / freq) : 0;
+}
+
+/* The sampler. No stdio and no DOS: it shares both with the agent. */
+static void load_entry(void)
+{
+    struct EClockVal v;
+    ULONG prev, now, gap, shortest = ~0UL, keep;
+
+    keep = ReadEClock(&v) * LOAD_KEEP;
+    prev = v.ev_lo;
+    for (;;) {
+        ReadEClock(&v);
+        now = v.ev_lo;
+        gap = now - prev;
+        prev = now;
+        if (gap < shortest) shortest = gap;
+        /* A few times the undisturbed loop, so jitter does not count as load,
+         * and a few ticks at least where the loop is faster than the clock. */
+        if (gap <= shortest * 4 + 4) g_load.idle += gap;
+
+        if (g_load.stop || (LONG)(now - g_load.asked - keep) > 0) {
+            /* Decide again with the agent locked out, or it could count on a
+             * sampler that is about to leave. The Forbid ends with us. */
+            Forbid();
+            if (g_load.stop || (LONG)(now - g_load.asked - keep) > 0) {
+                g_load.running = 0;
+                return;
+            }
+            Permit();
+        }
+    }
+}
+
+/* Before our code and timer.device go away. */
+static void load_stop(void)
+{
+    Forbid();
+    if (g_load.running) {
+        g_load.stop = 1;
+        SetTaskPri(&g_load.proc->pr_Task, 1);   /* or a busy machine starves it */
+    }
+    Permit();
+    while (g_load.running) Delay(1);
+    if (!g_treq) return;
+    CloseDevice((struct IORequest *)g_treq);
+    DeleteIORequest((struct IORequest *)g_treq);
+    DeleteMsgPort(g_tport);
+    g_treq = NULL; g_tport = NULL; TimerBase = NULL;
+}
+
+/* Answers at once: the load since the previous LOAD. The first one only starts
+ * the measurement. Clients asking within the same second share a result. */
+static int do_load(int sock)
+{
+    char msg[128];
+    ULONG freq, idle, ticks;
+    unsigned long long now, gone;
+    int n;
+
+    if (!timer_open()) return send_err(sock, "cannot open timer.device");
+    now = eclock(&freq);
+    g_load.asked = (ULONG)now;
+    idle = g_load.idle;
+    gone = now - g_load.since;
+
+    if (!g_load.running) {
+        g_load.running = 1;
+        g_load.percent = -1;
+        g_load.since = now;
+        g_load.idle_since = idle;
+        g_load.proc = CreateNewProcTags(NP_Entry, (ULONG)load_entry,
+                                        NP_Name, (ULONG)"amiagent-load",
+                                        NP_Priority, -128,
+                                        NP_StackSize, 4096,
+                                        TAG_DONE);
+        if (!g_load.proc) {
+            g_load.running = 0;
+            return send_err(sock, "could not create the load sampler");
+        }
+    } else if (gone > (unsigned long long)freq * LOAD_STALE) {
+        g_load.percent = -1;            /* nobody asked for long: start over */
+        g_load.since = now;
+        g_load.idle_since = idle;
+    } else if (gone >= freq) {
+        ticks = (ULONG)gone / 100;      /* first, so nothing overflows */
+        idle = (idle - g_load.idle_since) / ticks;
+        g_load.percent = idle > 100 ? 0 : 100 - (LONG)idle;
+        g_load.since = now;
+        g_load.idle_since = g_load.idle;
+    }
+
+    n = sprintf(msg, "uptime=%lu\n", (unsigned long)(now / freq));
+    if (g_load.percent >= 0) n += sprintf(msg + n, "load=%ld\n", (long)g_load.percent);
+    return send_resp(sock, ST_OK, msg, n);
+}
+
 static int do_info(int sock)
 {
     struct buf b;
@@ -1643,6 +1807,11 @@ static int do_info(int sock)
     ok &= buf_str(&b, line);
     sprintf(line, "largest_free=%lu\n", (unsigned long)AvailMem(MEMF_ANY | MEMF_LARGEST));
     ok &= buf_str(&b, line);
+
+    {
+        ULONG up = uptime_seconds();
+        if (up) { sprintf(line, "uptime=%lu\n", (unsigned long)up); ok &= buf_str(&b, line); }
+    }
 
     /* Mounted volumes, straight off the DOS list. */
     ok &= buf_str(&b, "volumes=");
@@ -3900,6 +4069,7 @@ static const char *cmd_name(UBYTE code)
     case CMD_CLAIM:     return "CLAIM";
     case CMD_RELEASE:   return "RELEASE";
     case CMD_LEASES:    return "LEASES";
+    case CMD_LOAD:      return "LOAD";
     default:          return "?";
     }
 }
@@ -4057,12 +4227,12 @@ static void serve(int sock, const char *client)
             continue;
         }
 
-        /* Lease and pause bookkeeping. PING, INFO and the lease commands are
-         * always answered, so a waiting client can see what it waits for. */
+        /* Lease and pause bookkeeping. PING, INFO, LOAD and the lease commands
+         * are always answered, so a waiting client can see what it waits for. */
         if (code == CMD_CLAIM)   { lease_seen(who); do_claim(sock, who, body, got); break; }
         if (code == CMD_RELEASE) { do_release(sock, who); break; }
         if (code == CMD_LEASES)  { lease_seen(who); do_leases(sock, who); break; }
-        if (code != CMD_PING && code != CMD_INFO && code != CMD_HELLO &&
+        if (code != CMD_PING && code != CMD_INFO && code != CMD_LOAD && code != CMD_HELLO &&
             !lease_gate(sock, who))
             break;
 
@@ -4093,6 +4263,7 @@ static void serve(int sock, const char *client)
         case CMD_PUTRANGE: do_putrange(sock, body, got, len); break;
         case CMD_LIST: do_list(sock, body, len); break;
         case CMD_INFO: do_info(sock); break;
+        case CMD_LOAD: do_load(sock); break;
         case CMD_SHOT: do_shot(sock, body, len); break;
         case CMD_HASH: do_hash(sock, body, len); break;
         case CMD_SCREENS: do_screens(sock); break;
@@ -4603,6 +4774,7 @@ int main(void)
     board_close();
 
 out:
+    load_stop();
     cx_close();
     rexxhost_close();
     input_close();

@@ -27,7 +27,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server"))
 
 from amiga import (  # noqa: E402
-    CMD_AS, CMD_CLAIM, CMD_LEASES, CMD_RELEASE, CLAIM_PREEMPT, SHOTF_HAM,
+    CMD_AS, CMD_CLAIM, CMD_LEASES, CMD_LOAD, CMD_RELEASE, CLAIM_PREEMPT, SHOTF_HAM,
     CMD_ABANDON, CMD_AUTH, CMD_BREAK, CMD_EXEC, CMD_GET, CMD_GETRANGE, CMD_INFO, CMD_INPUT,
     CMD_LIST, CMD_PUTRANGE, CMD_REBOOT, CMD_HASH, CMD_PING, CMD_POINTER, CMD_PUT, CMD_SCREENS, CMD_SHOT, HDRLEN,
     IN_BUTTON, IN_CLICK, IN_HOME, IN_KEY, IN_MOVE, IN_RMOVE, IN_SCRIPT,
@@ -155,6 +155,7 @@ class Leases:
 
 
 LEASES = Leases()
+LOADS = 0           # LOAD requests so far: the first has no figure yet
 
 ROOT = "/tmp/fakeamiga"
 TOKEN = ""
@@ -499,6 +500,10 @@ class Handler(socketserver.BaseRequestHandler):
                 return self.reply(ST_OK, LEASES.release(self.who).encode("latin-1"))
             if code == CMD_LEASES:
                 return self.reply(ST_OK, "\n".join(LEASES.status(self.who)).encode("latin-1"))
+            if code == CMD_LOAD:
+                global LOADS
+                LOADS += 1
+                return self.reply(ST_OK, b"uptime=86400\n" + (b"load=37\n" if LOADS > 1 else b""))
             if code not in (CMD_PING, CMD_INFO):
                 LEASES.gate(self.who)
             if code == CMD_PING:

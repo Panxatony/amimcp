@@ -53,6 +53,7 @@ CMD_AS = 0x1A
 CMD_CLAIM = 0x1B
 CMD_RELEASE = 0x1C
 CMD_LEASES = 0x1D
+CMD_LOAD = 0x1E
 
 # CMD_CLAIM flags (agent/proto.h)
 CLAIM_PREEMPT = 0x01
@@ -523,6 +524,11 @@ class Amiga:
 
     def leases(self) -> dict[str, str]:
         return parse_kv(self._request(CMD_LEASES).decode("latin-1", "replace"))
+
+    def load(self) -> dict[str, str]:
+        """`uptime` in seconds and, from the second call on, CPU `load` in
+        percent since the previous call. Needs agent 0.18."""
+        return parse_kv(self._request(CMD_LOAD).decode("latin-1", "replace"))
 
     def rexx_ports(self) -> list[str]:
         """List the Amiga's public message ports — what ARexx can `address`."""
