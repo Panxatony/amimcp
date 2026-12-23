@@ -37,6 +37,7 @@ In English and German.
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.
 - **Boot sequence** — the startup files as a tree, in the order they run.
+- **Packages** — what amipkg has installed, with files and available updates.
 - **VNC** — a real, smooth remote desktop via an embedded RFB client (no macOS
   Screen Sharing, which can't complete a session with AmiVNC's 2001-era RFB).
   It speaks RFB 3.3 straight to [AmiVNC](http://aminet.net/comm/tcp/AmiVNC.lha)
@@ -123,6 +124,7 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
 - `AmigaKit/SystemTools.swift` — tasks (`TASKLIST`/`TASKPRI` on the agent's ARexx port,
   asked piecemeal because its reply is capped at 1 KB) and `DEVICES`.
 - `AmigaKit/BootPlan.swift` — reads the startup scripts and follows what they call.
+- `AmigaKit/Packages.swift` — reads the receipts of the package manager amipkg.
 - `AmigaKit/FillLevels.swift` — installed memory and drive fill levels, from the output
   of `Avail` and `Info`.
 - `AmigaKit/FileTail.swift` — follows a growing file with `GETRANGE`: a 65-byte probe

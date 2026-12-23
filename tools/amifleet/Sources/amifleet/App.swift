@@ -1,6 +1,6 @@
 // App.swift — amifleet entry point. Window kinds: the fleet board and,
-// per machine, report, shell, live screen, VNC, files, ARexx, tasks and boot
-// sequence; per file, an editor and a view that
+// per machine, report, shell, live screen, VNC, files, ARexx, tasks, boot
+// sequence and packages; per file, an editor and a view that
 // follows it.
 
 import SwiftUI
@@ -74,6 +74,11 @@ struct AmifleetApp: App {
             if let m = fleet.machine(id) { TasksView(machine: m).themedWindow() }
         }
         .defaultSize(width: 460, height: 560)
+
+        WindowGroup("Packages", id: "packages", for: UUID.self) { $id in
+            if let m = fleet.machine(id) { PackagesView(machine: m).themedWindow() }
+        }
+        .defaultSize(width: 600, height: 480)
 
         WindowGroup("Boot", id: "boot", for: UUID.self) { $id in
             if let m = fleet.machine(id) {

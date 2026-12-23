@@ -108,6 +108,8 @@ def execute(body):
     verb, _, arg = cmd.partition(" ")
     if verb in ("Info", "Avail"):
         return b"\0\0\0\0" + (INFO if verb == "Info" else AVAIL).encode("latin-1")
+    if cmd.endswith('amipkg" check'):
+        return b"\0\0\0\0amiagent                 0.17.0 -> 0.17.1\n"
     if verb == "Protect":
         path, flags = shlex.split(arg)
         prot[path.split(":")[-1]] = "".join(c if c in flags else "-" for c in "hsparwed")
@@ -168,6 +170,8 @@ def handle(code, body):
                 return open(os.path.join(root, name.split(":")[-1]), "rb").read()
             except FileNotFoundError:
                 raise Err(f'cannot open "{name}" for reading (DOS error 205)')
+            except NotADirectoryError:
+                raise Err(f'cannot open "{name}" for reading (DOS error 212)')
         name = name.removeprefix("T:")
         if name not in files:
             raise Err(f'cannot open "T:{name}" for reading (DOS error 205)')

@@ -96,8 +96,8 @@ it can't be reached — `Host is down`, `connect timeout`, and so on — so you 
 tell "switched off" from "wrong token" at a glance.
 
 Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
-**Tasks**. Right-click the tile for **Report**, **Boot sequence**, **VNC** and
-**ARexx**. **Refresh**
+**Tasks**. Right-click the tile for **Report**, **Boot sequence**, **Packages**,
+**VNC** and **ARexx**. **Refresh**
 in the toolbar re-polls everything now.
 
 **Files** on a tile browses the Amiga's drives; **Volumes** lists them all, the RAM
@@ -165,6 +165,11 @@ an `If` you see every branch. *running* means a program of that name is active n
 many finish on purpose. *icon only* is an icon in `WBStartup` that names no program. *missing* means the Amiga can't find the file;
 *not there, skipped* that the script allows for it with `If EXISTS`. Tokens and
 passwords in the scripts are shown as ••••.
+
+**Packages** lists what [amipkg](https://github.com/thomas-luebker/amipkg) has installed;
+click a package for its files. It only looks. *Check for updates* asks amipkg on the
+Amiga, which compares with the catalog of its last `amipkg update`. If amipkg was set
+up without the assign `AMIPKG:`, enter its drawer once.
 
 **ARexx** opens a window for scripts. It lists the programs that can be controlled;
 click one to start a script for it. ⌘R runs the script, ⌘S keeps it for all your

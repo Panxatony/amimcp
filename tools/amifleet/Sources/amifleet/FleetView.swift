@@ -56,6 +56,7 @@ struct FleetView: View {
                                     Divider()
                                     Button(t("Report", "Bericht")) { openWindow(id: "detail", value: m.id) }
                                     Button(t("Boot sequence", "Boot-Ablauf")) { openWindow(id: "boot", value: m.id) }
+                                    Button(t("Packages", "Pakete")) { openWindow(id: "packages", value: m.id) }
                                     Button("VNC") { openWindow(id: "vnc", value: m.id) }
                                     Button("ARexx") { openWindow(id: "arexx", value: m.id) }
                                     Divider()
