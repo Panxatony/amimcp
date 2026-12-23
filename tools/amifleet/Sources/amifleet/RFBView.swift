@@ -152,13 +152,13 @@ final class RFBSession: ObservableObject {
         Task {
             let dest = await Self.resolveDrawer(at: p, client: machine.client)
             var done: [String] = []
-            var failedName: String?
+            var failed: String?
             for (i, url) in urls.enumerated() {
                 guard let data = try? Data(contentsOf: url) else { continue }
                 let name = url.lastPathComponent
                 let path = dest.hasSuffix(":") || dest.hasSuffix("/") ? dest + name : "\(dest)/\(name)"
                 let tag = urls.count > 1 ? "[\(i + 1)/\(urls.count)] " : ""
-                let showPct = data.count > AmigaClient.maxFrame       // only big files chunk
+                let showPct = data.count > AmigaClient.uploadChunk       // only big files chunk
                 toast = "↑ \(tag)\(name) → \(dest)…"
                 do {
                     try await machine.client.sendFile(path, data) { frac in
@@ -168,10 +168,10 @@ final class RFBSession: ObservableObject {
                         }
                     }
                     done.append(name)
-                } catch { failedName = name }
+                } catch { failed = "\(name) (\(error.localizedDescription))" }
             }
-            if let failedName {
-                showToast(Language.t("✗ upload failed: \(failedName)", "✗ Hochladen fehlgeschlagen: \(failedName)"))
+            if let failed {
+                showToast(Language.t("✗ upload failed: \(failed)", "✗ Hochladen fehlgeschlagen: \(failed)"))
             } else if !done.isEmpty {
                 showToast("↑ \(done.joined(separator: ", ")) → \(dest)")
             }

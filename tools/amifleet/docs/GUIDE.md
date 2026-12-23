@@ -96,6 +96,13 @@ tell "switched off" from "wrong token" at a glance.
 Two buttons on every tile: **Screen** opens the live view, **Report** opens the
 report-and-shell window. **Refresh** in the toolbar re-polls everything now.
 
+An **orange light** means the Amiga is there but reserved by another client (an AI
+session, say) or paused at its keyboard; the tile says by whom and for how long.
+Shell, screen and files are refused until then (agent 0.17+).
+
+Right-click a tile and choose **Restart Amiga…** to reboot it (agent 0.15+). It
+comes back on the board only if amiagent starts at boot.
+
 **Settings** (⌘,) holds two choices, both applied at once and remembered:
 
 - **Theme** — *Workbench 1.2*, *Workbench 3* (the default) or *macOS*, which
@@ -113,8 +120,15 @@ agent publishes — and an **AmigaDOS shell** on the right. Type a command
 return code and captured output, exactly as if you were at the machine. Output
 on OS 3.2+ includes stderr.
 
-Commands run on the Amiga with a deadline, so one that hangs won't wedge the
-app; everything else keeps working while it runs.
+A command that takes longer than five seconds carries on in the background, and
+its output appears when it ends (without a return code). Meanwhile the bar above
+the input line offers:
+
+- **Stop** — sends Ctrl-C. Not every program obeys it.
+- **Let go** (agent 0.15+) — leaves the command running and frees the shell. Its
+  output is lost.
+
+The Amiga runs one command at a time, so the next one has to wait for either.
 
 ---
 

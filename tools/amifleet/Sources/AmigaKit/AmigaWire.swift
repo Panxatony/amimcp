@@ -472,11 +472,14 @@ extension AmigaClient {
     /// one shot, so larger files are chunked.
     public static let maxFrame = 16 * 1024 * 1024
 
-    /// Upload of any size: a small file goes in one PUT; a large one is split
-    /// into ≤ `chunk` parts, each PUT, then reassembled on the Amiga with `Join`.
+    /// Upload of any size: a small file goes in one PUT, a larger one in checked
+    /// PUTRANGE pieces. For an agent before 0.16 it is instead split into
+    /// ≤ `chunk` parts, each PUT, then reassembled on the Amiga with `Join`.
     /// `progress` is called with 0…1 as parts land.
     public func sendFile(_ path: String, _ data: Data, chunk: Int = 8 * 1024 * 1024,
                          progress: (@Sendable (Double) -> Void)? = nil) async throws {
+        if data.count > Self.uploadChunk,
+           try await uploadRanges(path, data, progress: progress) { return }
         if data.count <= chunk {
             try await putFile(path, data, timeout: 300)
             progress?(1)
@@ -559,15 +562,10 @@ extension AmigaClient {
             guard body.count >= pixOff + width * height else {
                 throw AmigaWireError.unreachable("truncated chunky SHOT")
             }
-            body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-                let p = raw.bindMemory(to: UInt8.self)
-                for i in 0..<(width * height) {
-                    let c = Int(p[pixOff + i])
-                    let pe = palOff + min(c, max(ncolors - 1, 0)) * 3
-                    rgba[i * 4 + 0] = p[pe]
-                    rgba[i * 4 + 1] = p[pe + 1]
-                    rgba[i * 4 + 2] = p[pe + 2]
-                }
+            let palette = (0..<ncolors).map { [UInt8](body[(palOff + $0 * 3)..<(palOff + $0 * 3 + 3)]) }
+            rgba = body.withUnsafeBytes { raw in
+                AmigaPixels.rgba(UnsafeBufferPointer(rebasing: raw.bindMemory(to: UInt8.self)[pixOff..<(pixOff + width * height)]),
+                                 palette: palette, width: width, flags: body[1])
             }
         } else if fmt == 2 {                             // packed RGB24
             let pixOff = 8

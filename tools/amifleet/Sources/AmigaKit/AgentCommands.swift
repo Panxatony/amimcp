@@ -1,0 +1,275 @@
+// AgentCommands.swift — the agent commands beyond the basics: long-running
+// shell commands (BREAK/ABANDON), REBOOT, LEASES and checked uploads (PUTRANGE).
+
+import Foundation
+
+/// "amiagent 0.17.1" → 0.17, for hiding what an older agent can't do.
+public struct AgentVersion: Comparable, Sendable {
+    public let major: Int, minor: Int
+    public init(_ major: Int, _ minor: Int) { self.major = major; self.minor = minor }
+
+    public init?(banner: String) {
+        guard let word = banner.split(separator: " ").first(where: { $0.first?.isNumber == true }) else { return nil }
+        let parts = word.split(separator: ".").map { Int($0.prefix { $0.isNumber }) }
+        guard parts.count >= 2, let a = parts[0], let b = parts[1] else { return nil }
+        self.init(a, b)
+    }
+
+    public static func < (a: Self, b: Self) -> Bool { (a.major, a.minor) < (b.major, b.minor) }
+
+    public static let reboot = AgentVersion(0, 15)
+    public static let leases = AgentVersion(0, 17)
+}
+
+/// Who has reserved the machine, and whether it is paused at the keyboard.
+public struct LeaseStatus: Equatable, Sendable {
+    public var paused = false
+    public var holder = ""
+    public var secondsLeft = 0
+    public var note = ""
+    public var queued = 0
+
+    /// Everything but INFO is refused right now.
+    public var blocksUs: Bool { paused || !holder.isEmpty }
+
+    static func parse(_ text: String) -> LeaseStatus {
+        var s = LeaseStatus()
+        for line in text.split(separator: "\n") {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let value = String(line[line.index(after: eq)...])
+            switch line[..<eq] {
+            case "paused": s.paused = value == "1"
+            case "holder": s.holder = value
+            case "holder_left": s.secondsLeft = Int(value) ?? 0
+            case "holder_note": s.note = value
+            case "queue": s.queued = Int(value) ?? 0
+            default: break
+            }
+        }
+        return s
+    }
+}
+
+/// A command the agent has stopped waiting for but that is still running.
+public struct RunningCommand: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let command: String
+    public let started: Date
+    /// The agent's capture file in T:, or nil if it could not be found.
+    let output: String?
+}
+
+public enum ExecResult: Sendable {
+    case finished(rc: Int32, output: String)
+    /// Still going after the short wait; follow it with `output(of:)`.
+    case running(RunningCommand)
+    /// Refused, because this earlier command has not ended yet.
+    case blocked(RunningCommand)
+}
+
+extension AmigaClient {
+    static let cmdBreak: UInt8 = 0x09
+    static let cmdAbandon: UInt8 = 0x17
+    static let cmdReboot: UInt8 = 0x18
+    static let cmdPutRange: UInt8 = 0x19
+    static let cmdLeases: UInt8 = 0x1D
+
+    private func send(_ code: UInt8, _ payload: Data = Data(),
+                      timeout: TimeInterval = 10) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            try request(code, payload, timeout: timeout)
+        }.value
+    }
+
+    // ---- shell commands that may take long -------------------------------
+
+    /// Run a command, waiting only `wait` seconds for it.
+    ///
+    /// The agent serves one connection at a time and accepts nothing — no
+    /// BREAK, no status poll — while it waits for an EXEC. So the wait is kept
+    /// short, and a command that outlives it is followed through its output file.
+    public func execFollowing(_ command: String, wait: UInt16 = 5) async throws -> ExecResult {
+        do {
+            let (rc, out) = try await exec(command, deadline: wait)
+            return .finished(rc: rc, output: out)
+        } catch AmigaWireError.refused(let msg) {
+            if msg.hasPrefix("still running after") {
+                return .running(RunningCommand(command: command,
+                                               started: Date().addingTimeInterval(-Double(wait)),
+                                               output: await newestCapture()))
+            }
+            if msg.hasPrefix("a command is still running") {
+                // … at a time: "Copy A B". Send BREAK …
+                let parts = msg.components(separatedBy: "\"")
+                let name = parts.count >= 3 ? parts[1..<(parts.count - 1)].joined(separator: "\"") : "?"
+                return .blocked(RunningCommand(command: name, started: Date(),
+                                               output: await newestCapture()))
+            }
+            throw AmigaWireError.refused(msg)
+        }
+    }
+
+    /// What a followed command printed, or nil while it is still running. The
+    /// agent keeps no return code for it.
+    public func output(of job: RunningCommand) async throws -> String? {
+        guard let path = job.output else { return nil }
+        guard var text = try await capture(path) else { return nil }
+        // stderr (OS 3.2+) is closed right after stdout and before the end.
+        let errPath = String(path.dropLast(4)) + ".err"
+        if let err = try await capture(errPath), !err.isEmpty {
+            text += "\n--- stderr ---\n" + err
+        }
+        return text
+    }
+
+    /// A capture file's contents; nil while the command holds it open.
+    private func capture(_ path: String) async throws -> String? {
+        do {
+            return AmigaText.decode(try await getFile(path, timeout: 60))
+        } catch AmigaWireError.refused(let msg) {
+            if msg.contains("DOS error 202") { return nil }         // object in use
+            if msg.contains("DOS error 205") { return "" }          // already cleared away
+            throw AmigaWireError.refused(msg)
+        }
+    }
+
+    /// The agent names its captures T:amiagent-<task>-<n>.out, counting up.
+    private func newestCapture() async -> String? {
+        guard let files = try? await listDir("T:") else { return nil }
+        let numbered = files.compactMap { f -> (Int, String)? in
+            guard f.name.hasPrefix("amiagent-"), f.name.hasSuffix(".out"),
+                  let n = f.name.dropLast(4).split(separator: "-").last.flatMap({ Int($0) })
+            else { return nil }
+            return (n, f.name)
+        }
+        return numbered.max { $0.0 < $1.0 }.map { "T:" + $0.1 }
+    }
+
+    /// Send Ctrl-C to the running command. Not every program obeys it.
+    public func breakCommand() async throws { _ = try await send(Self.cmdBreak) }
+
+    /// Leave the running command alone and make the shell usable again (0.15+).
+    public func abandonCommand() async throws { _ = try await send(Self.cmdAbandon) }
+
+    // ---- machine ---------------------------------------------------------
+
+    /// Restart the Amiga; it goes down about two seconds after this returns.
+    public func reboot() async throws { _ = try await send(Self.cmdReboot) }
+
+    public func leases() async throws -> LeaseStatus {
+        LeaseStatus.parse(AmigaText.decode(try await send(Self.cmdLeases)))
+    }
+
+    // ---- checked upload --------------------------------------------------
+
+    /// 1 MiB, like the Python client: larger pieces stalled on slow NICs.
+    public static let uploadChunk = 1 << 20
+
+    /// Write `data` at `offset`; checks position and checksum. Returns the file size.
+    @discardableResult
+    func putRange(_ path: String, offset: Int, _ data: Data) async throws -> Int {
+        let name = try AmigaText.encode(path)
+        var payload = Data()
+        withUnsafeBytes(of: UInt32(offset).bigEndian) { payload.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(name.count).bigEndian) { payload.append(contentsOf: $0) }
+        payload.append(name)
+        payload.append(data)
+        let reply = [UInt8](try await send(Self.cmdPutRange, payload, timeout: 120))
+        guard reply.count >= 12 else { throw AmigaWireError.unreachable("short PUTRANGE reply") }
+        func u32(_ i: Int) -> Int { reply[i..<(i + 4)].reduce(0) { $0 << 8 | Int($1) } }
+        guard u32(0) == offset + data.count, u32(8) == Int(Self.adler32(data)) else {
+            throw AmigaWireError.refused(Language.t("\(path) arrived damaged at byte \(offset)",
+                                                    "\(path) kam ab Byte \(offset) beschädigt an"))
+        }
+        return u32(4)
+    }
+
+    /// Upload in checked pieces. False if the agent is too old (before 0.16);
+    /// nothing has been written then.
+    func uploadRanges(_ path: String, _ data: Data,
+                      progress: (@Sendable (Double) -> Void)?) async throws -> Bool {
+        do {
+            try await putRange(path, offset: 0, Data())         // creates it empty
+        } catch AmigaWireError.refused(let msg) where msg.contains("unknown command") {
+            return false
+        }
+        var size = 0
+        for offset in stride(from: 0, to: data.count, by: Self.uploadChunk) {
+            let lo = data.startIndex + offset
+            let piece = data.subdata(in: lo..<min(lo + Self.uploadChunk, data.endIndex))
+            // Each piece names its own offset, so sending one again is harmless.
+            for attempt in 1... {
+                do {
+                    size = try await putRange(path, offset: offset, piece)
+                    break
+                } catch AmigaWireError.unreachable(let why) {
+                    if attempt == 3 { throw AmigaWireError.unreachable(why) }
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            progress?(Double(offset + piece.count) / Double(data.count))
+        }
+        guard size == data.count else {
+            throw AmigaWireError.refused(Language.t("\(path) is \(size) bytes on the Amiga, expected \(data.count)",
+                                                    "\(path) hat auf dem Amiga \(size) statt \(data.count) Bytes"))
+        }
+        return true
+    }
+
+    static func adler32(_ data: Data) -> UInt32 {
+        var a: UInt32 = 1, b: UInt32 = 0
+        data.withUnsafeBytes { raw in
+            var i = 0
+            while i < raw.count {
+                let end = min(i + 5552, raw.count)              // no overflow before this
+                while i < end { a &+= UInt32(raw[i]); b &+= a; i += 1 }
+                a %= 65521; b %= 65521
+            }
+        }
+        return b << 16 | a
+    }
+}
+
+// ---- Amiga-specific pixel formats -----------------------------------------
+
+/// Palette indices → RGBA, including the two modes where they aren't plain
+/// indices: HAM and Extra Half-Brite (flagged by agents from 0.17 on).
+enum AmigaPixels {
+    static let ham: UInt8 = 0x01, ehb: UInt8 = 0x02
+
+    static func rgba(_ px: UnsafeBufferPointer<UInt8>, palette: [[UInt8]],
+                     width: Int, flags: UInt8) -> [UInt8] {
+        var out = [UInt8](repeating: 255, count: px.count * 4)
+        let black: [UInt8] = [0, 0, 0]
+        if flags & ham != 0 {
+            // The top two bits choose: palette colour, or the left neighbour
+            // with one component replaced. Every line starts from colour 0.
+            let deep = palette.count > 64                       // HAM8, else HAM6
+            let bits = deep ? 6 : 4, mask = deep ? 63 : 15
+            var c = black
+            for i in 0..<px.count {
+                if i % width == 0 { c = palette.first ?? black }
+                let v = Int(px[i]) & mask
+                let component = [-1, 2, 0, 1][(Int(px[i]) >> bits) & 3]
+                if component < 0 { c = v < palette.count ? palette[v] : black }
+                else { c[component] = deep ? UInt8(v << 2) | (c[component] & 3) : UInt8(v * 17) }
+                out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]
+            }
+            return out
+        }
+        var colours = palette
+        if flags & ehb != 0 {
+            colours = (0..<32).map { $0 < palette.count ? palette[$0] : black }
+            colours += colours.map { $0.map { $0 >> 1 } }
+        }
+        let n = max(colours.count, 1)
+        if colours.isEmpty { colours = [black] }
+        // Agents before 0.13.2 left noise in the unused high bits.
+        let mask = n & (n - 1) == 0 ? n - 1 : 255
+        for i in 0..<px.count {
+            let c = colours[min(Int(px[i]) & mask, n - 1)]
+            out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]
+        }
+        return out
+    }
+}

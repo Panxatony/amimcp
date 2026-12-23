@@ -11,10 +11,15 @@ struct MachineStatus {
     var info: [String: String] = [:]
     var lastError: String?
     var lastSeen: Date?
+    /// Reserved by another client, or paused; nil if the agent can't say.
+    var lease: LeaseStatus?
     /// Whether the last good answer came over TLS; nil before the first one.
     var encrypted: Bool?
 
     var agent: String { info["agent"] ?? "—" }
+    func supports(_ needed: AgentVersion) -> Bool {
+        AgentVersion(banner: agent).map { $0 >= needed } ?? false
+    }
     var cpu: String { info["cpu"] ?? "—" }
     var kickstart: String { info["kickstart"] ?? "—" }
 
@@ -97,6 +102,7 @@ final class Fleet: ObservableObject {
                         st.online = true
                         st.latencyMs = Int(Date().timeIntervalSince(t0) * 1000)
                         st.lastSeen = Date()
+                        if st.supports(.leases) { st.lease = try? await m.client.leases() }
                         st.encrypted = AmigaClient.tlsStatus(host: m.host, port: m.port)
                     } catch {
                         st.online = false

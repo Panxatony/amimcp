@@ -3,40 +3,8 @@ import XCTest
 
 /// AmigaClient against tls_agent.py on localhost.
 final class TransportTests: XCTestCase {
-    private final class Agent {
-        let process = Process()
-        private let input = Pipe(), log: URL, dir: URL
-
-        init(port: UInt16, mode: String) throws {
-            dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            log = dir.appendingPathComponent("log")
-            FileManager.default.createFile(atPath: log.path, contents: nil)
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-                .appendingPathComponent("tls_agent.py").path
-            process.arguments = ["python3", script, String(port), mode, dir.path]
-            process.standardInput = input
-            process.standardOutput = try FileHandle(forWritingTo: log)
-            try process.run()
-            let deadline = Date().addingTimeInterval(15)
-            while !lines.contains("ready") {
-                guard process.isRunning, Date() < deadline else { throw XCTSkip("tls_agent.py did not start") }
-                usleep(50_000)
-            }
-        }
-        var lines: [String] {
-            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-        }
-        func frames(_ kind: String) -> [String] { lines.filter { $0.hasPrefix(kind + " ") } }
-        func stop() {
-            process.terminate(); process.waitUntilExit()
-            try? FileManager.default.removeItem(at: dir)
-        }
-    }
-
     private var port: UInt16 = 0
-    private var agent: Agent?
+    private var agent: TestAgent?
     private var client: AmigaClient { AmigaClient(host: "127.0.0.1", port: port, token: "geheim") }
 
     override func setUp() { port = UInt16.random(in: 20000...48000) }
@@ -44,7 +12,7 @@ final class TransportTests: XCTestCase {
 
     private func start(_ mode: String) throws {
         agent?.stop(); agent = nil
-        agent = try Agent(port: port, mode: mode)
+        agent = try TestAgent("tls_agent.py", port: port, mode: mode)
     }
 
     func testUmlautsOnTheWire() async throws {

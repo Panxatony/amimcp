@@ -67,6 +67,12 @@ to the saved tokens. Right-click a tile to **Edit…** its token or **Remove** i
 any `amiagent` 0.1.1+ — the live screen needs 0.5.0+ for `HASH`, and RTG
 capture needs a `cybergraphics.library` screen.
 
+## Version
+
+`Info.plist` holds the version and build number shown under **About amifleet**;
+`package.sh` reads them from there. Raise both for a release. SwiftPM does not
+notice a change to that file alone: run `swift package clean` before `swift run`.
+
 ## Build a signed release
 
 `package.sh` builds `amifleet.app` — a universal (arm64 + x86_64) binary with
@@ -97,6 +103,10 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
 - `AmigaKit/AmigaWire.swift` — the protocol as a standalone library, on
   blocking BSD sockets (one request per connection, AUTH-then-command,
   big-endian framing) with async wrappers. Shared by the GUI and the test CLI.
+- `AmigaKit/AgentCommands.swift` — BREAK/ABANDON, REBOOT, LEASES, PUTRANGE, HAM/EHB.
+  The agent serves one connection at a time and accepts nothing while it waits
+  for an EXEC, so the shell waits 5 s at most and then follows the command
+  through its capture file in `T:`.
 - `AmigaKit/AmigaText.swift` — Latin-1 in both directions; the wire is not UTF-8.
 - `AmigaKit/TLSTransport.swift` — optional TLS (plain port + 1) with a pinned
   certificate. Plain is used only for an agent that never answered over TLS.

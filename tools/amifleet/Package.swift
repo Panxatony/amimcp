@@ -20,6 +20,6 @@ let package = Package(
         .executableTarget(name: "amitest", dependencies: ["AmigaKit"],
                           path: "Sources/amitest"),
         .testTarget(name: "AmigaKitTests", dependencies: ["AmigaKit"],
-                    path: "Tests/AmigaKitTests", exclude: ["tls_agent.py"]),
+                    path: "Tests/AmigaKitTests", exclude: ["tls_agent.py", "serial_agent.py"]),
     ]
 )

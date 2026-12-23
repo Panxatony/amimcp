@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""An agent double that, like amiagent, serves ONE connection at a time: while
+it waits for an EXEC it accepts nothing else.
+
+    serial_agent.py PORT MODE DIR
+
+MODE: new, or old (no PUTRANGE, ABANDON, REBOOT or LEASES). Uploads land in
+DIR. "sleep N" and "stubborn N" (ignores BREAK) are the only slow commands.
+Prints one line per request: its code and, for text payloads, the text.
+"""
+import os, socket, struct, sys, threading, time, zlib
+
+port, mode, root = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+files = {}                  # T: captures; None while the command holds them open
+job = None
+seq = 0
+damage = 1                  # how many pieces of "damaged" get a wrong checksum
+drops = 1                   # how many pieces of "flaky" lose their connection
+
+
+class Err(Exception):
+    pass
+
+
+class Drop(Exception):
+    pass
+
+
+def exact(s, n):
+    out = b""
+    while len(out) < n:
+        d = s.recv(min(65536, n - len(out)))
+        if not d:
+            raise EOFError
+        out += d
+    return out
+
+
+def run(j):
+    broke = j["stop"].wait(j["secs"])
+    files[j["err"]] = b""
+    files[j["out"]] = b"*** Break\n" if broke else b"fertig: Gr\xf6\xdfe\n"
+    j["done"] = True
+
+
+def reap():
+    global job
+    files.pop(job["out"], None)
+    files.pop(job["err"], None)
+    job = None
+
+
+def execute(body):
+    global job, seq
+    (wait,), cmd = struct.unpack(">H", body[:2]), body[2:].decode("latin-1")
+    if job and job["done"]:
+        reap()
+    if job:
+        raise Err(f'a command is still running after 9s and this agent runs one at a time: "{job["cmd"]}". '
+                  "Send BREAK to try to stop it, ABANDON to give up on it.")
+    verb, _, arg = cmd.partition(" ")
+    if verb not in ("sleep", "stubborn"):
+        return b"\0\0\0\0" + cmd.encode("latin-1")
+    seq += 1
+    base = f"amiagent-0800abcd-{seq}"
+    stop = threading.Event()
+    job = dict(cmd=cmd, secs=float(arg), stop=stop, done=False, out=base + ".out",
+               err=base + ".err", stubborn=verb == "stubborn")
+    files[job["out"]] = files[job["err"]] = None
+    threading.Thread(target=run, args=(job,), daemon=True).start()
+    until = time.time() + wait
+    while time.time() < until and not job["done"]:
+        time.sleep(0.02)                    # nobody else is served meanwhile
+    if job["done"]:
+        out = files[job["out"]]
+        reap()
+        return b"\0\0\0\0" + out
+    raise Err(f"still running after {wait}s. The agent is NOT stuck")
+
+
+def put(body, ranged):
+    global damage, drops
+    off = 0
+    if ranged:
+        (off,), body = struct.unpack(">I", body[:4]), body[4:]
+    n = struct.unpack(">H", body[:2])[0]
+    name, data = body[2:2 + n].decode("latin-1").split(":")[-1], body[2 + n:]
+    if name == "flaky" and off and drops:
+        drops -= 1
+        raise Drop
+    path = os.path.join(root, name)
+    with open(path, "r+b" if off else "wb") as fh:
+        fh.seek(off)
+        fh.write(data)
+        size = fh.seek(0, 2)
+    total = zlib.adler32(data)
+    if name == "damaged" and data and damage:
+        damage, total = 0, total ^ 1
+    return struct.pack(">III", off + len(data), size, total) if ranged else b""
+
+
+def handle(code, body):
+    global job
+    if code == 0x02:
+        return execute(body)
+    if code == 0x03:
+        name = body.decode("latin-1").removeprefix("T:")
+        if name not in files:
+            raise Err(f'cannot open "T:{name}" for reading (DOS error 205)')
+        if files[name] is None:
+            raise Err(f'cannot open "T:{name}" for reading (DOS error 202)')
+        return files[name]
+    if code == 0x04:
+        return put(body, False)
+    if code == 0x05:
+        return "".join(f"F\t0\t----rwed\t01-Jan-99 00:00:00\t{n}\n" for n in files).encode()
+    if code == 0x06:
+        return b"agent=amiagent 0.17.1\ncpu=68060\nkickstart=47.13\n"
+    if code == 0x07:                        # one 4x1 HAM6 line, or EHB for region x=1
+        ehb = len(body) >= 2 and body[1] == 1
+        pal = [(0, 0, 0), (0x10, 0x20, 0x30)] + [(0, 0, 0)] * 62
+        px = bytes([1, 33, 0, 32]) if ehb else bytes([0x01, 0x2F, 0x3A, 0x15])
+        return struct.pack(">BBHHH", 1, 2 if ehb else 1, 4, 1, 64) + b"".join(map(bytes, pal)) + px
+    if code == 0x09:
+        if not job:
+            raise Err("no command is running")
+        if not job["stubborn"]:
+            job["stop"].set()
+        return b"sent Ctrl-C"
+    if mode == "new":
+        if code == 0x17:
+            if not job:
+                raise Err("no command is running")
+            job = None
+            return b"abandoned"
+        if code == 0x18:
+            return b"rebooting"
+        if code == 0x19:
+            return put(body, True)
+        if code == 0x1D:
+            return ("paused=0\nholder=raytracer-1\nholder_prio=80\nholder_left=240\n"
+                    "holder_idle=0\nholder_note=Test\nqueue=2\nq1=a prio=5 waited=0 note=\n").encode()
+    raise Err("unknown command")
+
+
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", port))
+srv.listen(16)
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+print("ready", flush=True)
+while True:
+    s, _ = srv.accept()
+    try:
+        head = exact(s, 12)
+        body = exact(s, struct.unpack(">I", head[8:])[0])
+        print(head[4], body[2:].decode("latin-1") if head[4] == 2 else "", flush=True)
+        try:
+            status, reply = 0, handle(head[4], body)
+        except Err as e:
+            status, reply = 1, str(e).encode("latin-1")
+        s.sendall(b"AMI0" + bytes([status, 0, 0, 0]) + struct.pack(">I", len(reply)) + reply)
+    except (EOFError, OSError, Drop):
+        pass
+    s.close()

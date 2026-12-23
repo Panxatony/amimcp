@@ -15,7 +15,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 APP="amifleet"
 BUNDLE_ID="com.amiga-imager.amifleet"
-VERSION="1.0.0"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)"
+BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Info.plist)"
 IDENTITY="Developer ID Application: Thomas Luebker (Y38P2BJ4DM)"
 BUILD="build"
 APPDIR="$BUILD/$APP.app"
@@ -57,7 +58,7 @@ cat > "$APPDIR/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>$APP</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundleVersion</key><string>$VERSION</string>
+    <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
     <key>LSMinimumSystemVersion</key><string>13.0</string>

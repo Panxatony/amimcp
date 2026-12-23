@@ -452,8 +452,8 @@ and about 7 seconds on the wire; the PNG that reaches Claude is around 850 KiB.
   files go in pieces: `amiga_write_file` / `write_file` upload past 1 MiB as
   checksummed `PUTRANGE` pieces (agent 0.16+; an older agent takes up to 16 MiB
   in one `PUT` and refuses beyond), and `amiga_read_file` with `local_path`
-  downloads any size in `GETRANGE` pieces. The Swift amifleet client still
-  uploads big files as parts plus `Join`.
+  downloads any size in `GETRANGE` pieces. amifleet does the same, and for an
+  agent before 0.16 uploads parts and `Join`s them.
 - **Leases are only seen by clients that name themselves.** amifleet, amifleet68
   and other clients that send no name are refused like anyone else while
   someone holds the lease.

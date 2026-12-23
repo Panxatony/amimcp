@@ -12,6 +12,8 @@ struct FleetView: View {
     @State private var editing: Machine?          // nil = closed; .some = sheet
     @State private var addingNew = false
     @State private var scanSheet = false
+    @State private var rebooting: Machine?        // confirming "Restart"
+    @State private var rebootError: String?
     @State private var forgetting: Machine?       // confirming "Forget certificate"
 
     private let columns = [GridItem(.adaptive(minimum: 300), spacing: 12)]
@@ -51,6 +53,9 @@ struct FleetView: View {
                                     Button(t("Open VNC", "VNC öffnen")) { openWindow(id: "vnc", value: m.id) }
                                     Button(t("Report & Shell", "Bericht & Shell")) { openWindow(id: "detail", value: m.id) }
                                     Button(t("Edit…", "Bearbeiten…")) { editing = m }
+                                    if let st = fleet.status[m.id], st.online, st.supports(.reboot) {
+                                        Button(t("Restart Amiga…", "Amiga neu starten…")) { rebooting = m }
+                                    }
                                     if m.client.hasPinnedCertificate {
                                         Button(t("Forget certificate…", "Zertifikat vergessen…")) { forgetting = m }
                                     }
@@ -68,6 +73,23 @@ struct FleetView: View {
         .sheet(isPresented: $addingNew) { MachineSheet(existing: nil) }
         .sheet(item: $editing) { m in MachineSheet(existing: m) }
         .sheet(isPresented: $scanSheet) { ScanSheet() }
+        .alert(t("Restart \(rebooting?.name ?? "")?", "\(rebooting?.name ?? "") neu starten?"),
+               isPresented: Binding(get: { rebooting != nil }, set: { if !$0 { rebooting = nil } }),
+               presenting: rebooting) { m in
+            Button(t("Restart", "Neu starten"), role: .destructive) {
+                Task {
+                    do { try await m.client.reboot() }
+                    catch { rebootError = "\(m.name): \(error.localizedDescription)" }
+                }
+            }
+            Button(t("Cancel", "Abbrechen"), role: .cancel) {}
+        } message: { _ in
+            Text(t("Unsaved work on the Amiga is lost. It comes back here only if amiagent starts at boot.",
+                   "Nicht gesicherte Arbeit auf dem Amiga geht verloren. Hier erscheint er nur wieder, wenn amiagent beim Hochfahren startet."))
+        }
+        .alert(t("Restart failed", "Neustart fehlgeschlagen"),
+               isPresented: Binding(get: { rebootError != nil }, set: { if !$0 { rebootError = nil } })) {
+        } message: { Text(rebootError ?? "") }
         .alert(t("Forget the TLS certificate of \(forgetting?.name ?? "")?", "TLS-Zertifikat von \(forgetting?.name ?? "") vergessen?"),
                isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
                presenting: forgetting) { m in
@@ -137,7 +159,7 @@ struct MachineTile: View {
         VStack(spacing: 0) {
             // title strip, like a WB window drag bar
             HStack(spacing: 6) {
-                Circle().fill(status.online ? .green : .red)
+                Circle().fill(!status.online ? .red : status.lease?.blocksUs == true ? .orange : .green)
                     .frame(width: 9, height: 9)
                     .overlay(Circle().stroke(theme.outline, lineWidth: 0.5))
                 Text(machine.name).font(theme.font(12)).bold().titleText()
@@ -168,6 +190,12 @@ struct MachineTile: View {
                     row("Agent", status.agent)
                     row("CPU", "\(status.cpu)  KS \(status.kickstart)")
                     row("RAM", status.ramLine())
+                    if status.online, let lease = status.lease, lease.blocksUs {
+                        Text(leaseText(lease)).font(theme.font(10)).foregroundColor(theme.error)
+                            .lineLimit(2)
+                            .help(t("Shell, screen and files are refused until then.",
+                                    "Shell, Bildschirm und Dateien sind bis dahin gesperrt."))
+                    }
                     if !status.online, let err = status.lastError {
                         Text(err).font(theme.font(10)).foregroundColor(theme.error)
                             .lineLimit(2)
@@ -191,6 +219,13 @@ struct MachineTile: View {
         }
         .background(theme.card)
         .bevel()
+    }
+
+    private func leaseText(_ l: LeaseStatus) -> String {
+        if l.paused { return t("Paused at the Amiga", "Am Amiga pausiert") }
+        let left = l.secondsLeft >= 60 ? "\(l.secondsLeft / 60) min" : "\(l.secondsLeft) s"
+        return t("In use by \(l.holder), \(left) left", "Belegt von \(l.holder), noch \(left)")
+            + (l.note.isEmpty ? "" : ": \(l.note)")
     }
 
     private func row(_ label: String, _ value: String) -> some View {
