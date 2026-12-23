@@ -49,10 +49,16 @@ struct DetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 Text(t("Report", "Bericht")).font(theme.font(12)).bold().padding(.bottom, 2)
+                if status.online, let load = status.load {
+                    Text(t("CPU load, last 5 minutes", "CPU-Last, letzte 5 Minuten") + (load.percent.map { t(", now \($0) %", ", jetzt \($0) %") } ?? ""))
+                        .font(theme.font(10)).foregroundColor(theme.secondaryText)
+                    LoadCurve(history: status.loads).frame(height: 70).padding(.bottom, 6)
+                }
                 ForEach(status.info.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
                     VStack(alignment: .leading, spacing: 0) {
                         Text(key).font(theme.font(10)).foregroundColor(theme.secondaryText)
-                        Text(value).font(theme.font(11)).foregroundColor(theme.text)
+                        Text(key == "uptime" ? Int(value).map(AmigaLoad.duration) ?? value : value)
+                            .font(theme.font(11)).foregroundColor(theme.text)
                             .textSelection(.enabled)
                     }
                     .padding(.bottom, 3)

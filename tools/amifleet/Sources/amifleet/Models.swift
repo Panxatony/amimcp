@@ -17,6 +17,9 @@ struct MachineStatus {
     var encrypted: Bool?
     /// What is installed; nil until known.
     var memory: AmigaMemory?
+    /// Nil if the agent can't say.
+    var load: AmigaLoad?
+    var loads = LoadHistory()
 
     var agent: String { info["agent"] ?? "—" }
     func supports(_ needed: AgentVersion) -> Bool {
@@ -56,6 +59,7 @@ final class Fleet: ObservableObject {
 
     private var pollTask: Task<Void, Never>?
     private var memory: [UUID: AmigaMemory] = [:]
+    private var loads: [UUID: LoadHistory] = [:]
     private var memoryTries: [UUID: Int] = [:]
     private let store = MachineStore()
 
@@ -82,6 +86,7 @@ final class Fleet: ObservableObject {
     func remove(_ m: Machine) {
         machines.removeAll { $0.id == m.id }
         status[m.id] = nil
+        loads[m.id] = nil
         save()
         store.forgetToken(of: m.id)
         LogBookmarks.shared.forget(m.id)
@@ -121,6 +126,7 @@ final class Fleet: ObservableObject {
                         st.latencyMs = Int(Date().timeIntervalSince(t0) * 1000)
                         st.lastSeen = Date()
                         if st.supports(.leases) { st.lease = try? await m.client.leases() }
+                        if st.supports(.load) { st.load = try? await m.client.load() }
                         st.encrypted = AmigaClient.tlsStatus(host: m.host, port: m.port)
                     } catch {
                         st.online = false
@@ -136,6 +142,8 @@ final class Fleet: ObservableObject {
                     merged.lastSeen = old.lastSeen
                 }
                 merged.memory = memory[id]
+                if let load = st.load { loads[id, default: LoadHistory()].add(load) } else if !st.online { loads[id] = nil }
+                merged.loads = loads[id] ?? LoadHistory()
                 status[id] = merged
                 learnMemory(id, merged)
             }

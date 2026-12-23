@@ -22,6 +22,7 @@ public struct AgentVersion: Comparable, Sendable {
     public static let devices = AgentVersion(0, 14)
     public static let reboot = AgentVersion(0, 15)
     public static let leases = AgentVersion(0, 17)
+    public static let load = AgentVersion(0, 18)
 }
 
 /// Who has reserved the machine, and whether it is paused at the keyboard.
@@ -76,6 +77,7 @@ extension AmigaClient {
     static let cmdReboot: UInt8 = 0x18
     static let cmdPutRange: UInt8 = 0x19
     static let cmdLeases: UInt8 = 0x1D
+    static let cmdLoad: UInt8 = 0x1E
 
     private func send(_ code: UInt8, _ payload: Data = Data(),
                       timeout: TimeInterval = 10) async throws -> Data {
@@ -161,6 +163,10 @@ extension AmigaClient {
 
     public func leases() async throws -> LeaseStatus {
         LeaseStatus.parse(AmigaText.decode(try await send(Self.cmdLeases)))
+    }
+
+    public func load() async throws -> AmigaLoad {
+        AmigaLoad.parse(AmigaText.decode(try await send(Self.cmdLoad)))
     }
 
     // ---- checked upload --------------------------------------------------

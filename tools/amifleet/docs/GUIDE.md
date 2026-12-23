@@ -89,7 +89,10 @@ Each tile polls its machine every few seconds and shows:
 - a **status light** — green when the agent answers, red when it doesn't;
 - **round-trip latency** in milliseconds;
 - the **agent version**, **CPU** and **Kickstart**, and **free Chip / Fast RAM**,
-  with a bar for how much is in use. Bars turn amber from 90 % and red from 97 %.
+  with a bar for how much is in use. Bars turn amber from 90 % and red from 97 %;
+- with agent 0.18 or later, the **uptime** since the last start and the **CPU load**
+  as a curve over the last five minutes. **Report** shows it larger. The agent measures
+  only while amifleet asks and counts its own work, such as reading the screen.
 
 A machine that goes offline keeps its last-known details (greyed) and shows why
 it can't be reached — `Host is down`, `connect timeout`, and so on — so you can

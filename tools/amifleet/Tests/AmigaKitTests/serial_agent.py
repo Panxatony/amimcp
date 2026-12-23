@@ -244,6 +244,8 @@ def handle(code, body):
             job["stop"].set()
         return b"sent Ctrl-C"
     if mode == "new":
+        if code == 0x1E:
+            return b"uptime=93784\nload=37\n"
         if code == 0x17:
             if not job:
                 raise Err("no command is running")

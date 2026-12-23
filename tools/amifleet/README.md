@@ -16,8 +16,9 @@ In English and German.
 ## What it does
 
 - **Fleet board** — one beveled tile per machine, polled every 5 s: online
-  light, latency, agent version, CPU, Kickstart, Chip/Fast RAM with fill bars. A machine
-  that drops offline keeps showing its last good report, greyed.
+  light, latency, agent version, CPU, Kickstart, Chip/Fast RAM with fill bars,
+  uptime and a curve of the CPU load (agent 0.18+). A machine that drops offline keeps
+  showing its last good report, greyed.
 - **Scan LAN** — sweeps the /24 of your first configured machine for port 7846
   and adds every agent it finds.
 - **Report** — the full `INFO` report and the drives, with how full they are.
@@ -128,6 +129,7 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   asked piecemeal because its reply is capped at 1 KB) and `DEVICES`.
 - `AmigaKit/BootPlan.swift` — reads the startup scripts and follows what they call.
 - `AmigaKit/Packages.swift` — reads the receipts of the package manager amipkg.
+- `AmigaKit/AmigaLoad.swift` — uptime and CPU load from `LOAD`, with the last five minutes.
 - `AmigaKit/FillLevels.swift` — installed memory and drive fill levels, from the output
   of `Avail` and `Info`.
 - `AmigaKit/FileTail.swift` — follows a growing file with `GETRANGE`: a 65-byte probe

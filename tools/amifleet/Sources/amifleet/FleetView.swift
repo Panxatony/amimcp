@@ -203,6 +203,15 @@ struct MachineTile: View {
                     } else {
                         row("RAM", status.ramLine())
                     }
+                    if status.online, let load = status.load {
+                        if let up = load.uptime { row("Uptime", AmigaLoad.duration(up)) }
+                        HStack(spacing: 6) {
+                            Text(t("Load", "Last")).font(theme.font(11)).foregroundColor(theme.secondaryText)
+                                .frame(width: 44, alignment: .leading)
+                            LoadCurve(history: status.loads).frame(width: 90, height: 18)
+                            Text(load.percent.map { "\($0) %" } ?? "…").font(theme.font(11)).foregroundColor(theme.text)
+                        }
+                    }
                     if status.online, let lease = status.lease, lease.blocksUs {
                         Text(leaseText(lease)).font(theme.font(10)).foregroundColor(theme.error)
                             .lineLimit(2)
@@ -354,6 +363,35 @@ struct ScanSheet: View {
         .padding(16)
         .frame(width: 420)
         .background(theme.background)
+    }
+}
+
+/// CPU load over the last five minutes, the present at the right edge.
+struct LoadCurve: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    let history: LoadHistory
+
+    var body: some View {
+        Canvas { g, size in
+            guard let end = history.points.last?.at else { return }
+            let line = history.points.map { p in
+                CGPoint(x: size.width * (1 - end.timeIntervalSince(p.at) / LoadHistory.span),
+                        y: (size.height - 2) * (1 - CGFloat(p.percent) / 100) + 1)
+            }
+            var curve = Path(), area = Path()
+            curve.addLines(line)
+            area.addLines([CGPoint(x: line[0].x, y: size.height)] + line + [CGPoint(x: size.width, y: size.height)])
+            g.fill(area, with: .color(theme.gauge(0).opacity(0.3)))
+            g.stroke(curve, with: .color(theme.gauge(0)), lineWidth: 1.5)
+        }
+        .background(theme.section)
+        .overlay(Rectangle().stroke(theme.outline, lineWidth: 0.5))
+        .help(label).accessibilityElement().accessibilityLabel(label)
+    }
+    private var label: String {
+        let now = history.points.last.map { "\($0.percent) %" } ?? "–"
+        return t("CPU load over the last 5 minutes, now \(now)", "CPU-Last der letzten 5 Minuten, jetzt \(now)")
     }
 }
 
