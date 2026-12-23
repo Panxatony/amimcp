@@ -16,11 +16,11 @@ In English and German.
 ## What it does
 
 - **Fleet board** — one beveled tile per machine, polled every 5 s: online
-  light, latency, agent version, CPU, Kickstart, free Chip/Fast RAM. A machine
+  light, latency, agent version, CPU, Kickstart, Chip/Fast RAM with fill bars. A machine
   that drops offline keeps showing its last good report, greyed.
 - **Scan LAN** — sweeps the /24 of your first configured machine for port 7846
   and adds every agent it finds.
-- **Report** — the full `INFO` report and the drives.
+- **Report** — the full `INFO` report and the drives, with how full they are.
 - **Shell** — runs AmigaDOS commands through `EXEC` and shows the return code and captured output.
 - **Live screen** ("Screen") — the machine's frontmost screen (or one behind it, view only), refreshed the way
   the protocol intends: poll the cheap `HASH` twice a second (no pixels move)
@@ -121,6 +121,8 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   `UIACT settext`, `MENUS`.
 - `AmigaKit/SystemTools.swift` — tasks (`TASKLIST`/`TASKPRI` on the agent's ARexx port,
   asked piecemeal because its reply is capped at 1 KB) and `DEVICES`.
+- `AmigaKit/FillLevels.swift` — installed memory and drive fill levels, from the output
+  of `Avail` and `Info`.
 - `AmigaKit/FileTail.swift` — follows a growing file with `GETRANGE`: a 65-byte probe
   while it is idle, and a comparison with what was read before to notice a new file.
 - `AmigaKit/TextFiles.swift` — load and save text files: charset, line ends, backup,

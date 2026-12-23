@@ -15,6 +15,8 @@ struct MachineStatus {
     var lease: LeaseStatus?
     /// Whether the last good answer came over TLS; nil before the first one.
     var encrypted: Bool?
+    /// What is installed; nil until known.
+    var memory: AmigaMemory?
 
     var agent: String { info["agent"] ?? "—" }
     func supports(_ needed: AgentVersion) -> Bool {
@@ -26,10 +28,22 @@ struct MachineStatus {
     func ramLine() -> String {
         func mb(_ key: String) -> String {
             guard let s = info[key], let v = Int(s) else { return "—" }
-            return v >= 10 * 1024 * 1024 ? "\(v / (1024 * 1024)) MB" : "\(v / 1024) KB"
+            return Self.ramSize(v)
         }
         return "chip \(mb("chipram_free"))  fast \(mb("fastram_free"))"
     }
+
+    /// In KB below 10 MB: with Chip RAM every bit counts.
+    static func ramSize(_ v: Int) -> String {
+        v >= 10 * 1024 * 1024 ? "\(v / (1024 * 1024)) MB" : "\(v / 1024) KB"
+    }
+
+    /// Free bytes and the part in use, if both figures are known and fit.
+    func ram(_ all: Int?, _ key: String) -> (free: Int, used: Double)? {
+        guard let all, all > 0, let free = info[key].flatMap(Int.init), free <= all else { return nil }
+        return (free, 1 - Double(free) / Double(all))
+    }
+    var volumes: [String] { (info["volumes"] ?? "").components(separatedBy: ",") }
 }
 
 @MainActor
@@ -41,6 +55,8 @@ final class Fleet: ObservableObject {
     @Published var storageProblem: String?
 
     private var pollTask: Task<Void, Never>?
+    private var memory: [UUID: AmigaMemory] = [:]
+    private var memoryTries: [UUID: Int] = [:]
     private let store = MachineStore()
 
     init() {
@@ -118,8 +134,28 @@ final class Fleet: ObservableObject {
                     merged.info = old.info          // keep the last good report
                     merged.lastSeen = old.lastSeen
                 }
+                merged.memory = memory[id]
                 status[id] = merged
+                learnMemory(id, merged)
             }
+        }
+    }
+
+    /// Installed memory doesn't change while the Amiga runs: ask once per
+    /// connection, and give up if the answer makes no sense.
+    private func learnMemory(_ id: UUID, _ st: MachineStatus) {
+        guard st.online else { memory[id] = nil; memoryTries[id] = nil; return }
+        guard memory[id] == nil, memoryTries[id, default: 0] < 3, st.lease?.blocksUs != true,
+              let m = machine(id) else { return }
+        memoryTries[id, default: 0] += 1
+        Task {
+            do {
+                guard let found = try await m.client.memory() else { return }
+                memory[id] = found
+                status[id]?.memory = found
+            } catch AmigaWireError.refused(let why) where why.hasPrefix("a command is still running") {
+                memoryTries[id, default: 1] -= 1            // the shell is busy: later
+            } catch {}
         }
     }
 

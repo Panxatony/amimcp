@@ -12,6 +12,8 @@ struct DetailView: View {
 
     @State private var disks: [AmigaDisk] = []
     @State private var diskError = ""
+    @State private var fills: [AmigaFill] = []
+    @State private var fillError = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,7 +39,7 @@ struct DetailView: View {
             Button("Tasks") { openWindow(id: "tasks", value: machine.id) }
                 .themedButton().disabled(!status.online)
                 .help(t("Running tasks and their priorities", "Laufende Tasks und ihre Prioritäten"))
-            Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow(); Task { await loadDisks() } }.themedButton()
+            Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow(); Task { await loadDrives() } }.themedButton()
         }
         .padding(8)
         .titleBar(active: status.online)
@@ -55,7 +57,7 @@ struct DetailView: View {
                     }
                     .padding(.bottom, 3)
                 }
-                if status.supports(.devices) { diskList }
+                if !disks.isEmpty || !fills.isEmpty || !diskError.isEmpty || !fillError.isEmpty { diskList }
                 if let seen = status.lastSeen {
                     Text(t("last seen \(seen.formatted(date: .omitted, time: .standard))", "zuletzt gesehen \(seen.formatted(date: .omitted, time: .standard))"))
                         .font(theme.font(10)).foregroundColor(theme.secondaryText).padding(.top, 4)
@@ -68,13 +70,15 @@ struct DetailView: View {
         .bevel(sunken: true)
         .padding(8)
         // Once, not with every poll: the agent asks each drive.
-        .task(id: status.supports(.devices)) { await loadDisks() }
+        .task(id: status.online) { await loadDrives() }
     }
 
     private var diskList: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(t("Drives", "Laufwerke")).font(theme.font(12)).bold().padding(.top, 6)
-            if !diskError.isEmpty { Text(diskError).font(theme.font(10)).foregroundColor(theme.error) }
+            ForEach([diskError, fillError].filter { !$0.isEmpty }, id: \.self) {
+                Text($0).font(theme.font(10)).foregroundColor(theme.error)
+            }
             ForEach(disks) { d in
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(d.device) \(d.unit)" + (d.bytes > 0 ? "  \(AmigaDisk.size(d.bytes))" : ""))
@@ -84,11 +88,40 @@ struct DetailView: View {
                             .font(theme.font(11)).foregroundColor(theme.text)
                             .help(p.bootPriority > -128 ? t("Boot priority \(p.bootPriority)", "Boot-Priorität \(p.bootPriority)")
                                                         : t("Not bootable", "Nicht bootfähig"))
+                        if let f = fills.first(where: { same($0, p) }) { fillRow(f, named: false) }
                     }
                 }
                 .textSelection(.enabled)
             }
+            // Drives no device stands behind, or all of them before agent 0.14.
+            ForEach(fills.filter { f in !disks.contains { $0.partitions.contains { same(f, $0) } } }) { fillRow($0, named: true) }
         }
+    }
+
+    private func same(_ f: AmigaFill, _ p: AmigaDisk.Partition) -> Bool { f.drive.lowercased() == p.name.lowercased() }
+
+    private func fillRow(_ f: AmigaFill, named: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if named { Text("\(f.drive):").font(theme.font(11)).foregroundColor(theme.text) }
+            HStack(spacing: 6) {
+                FillBar(part: f.used).frame(width: 120)
+                Text((f.volume.isEmpty ? "" : f.volume + ": ")
+                     + t("\(AmigaDisk.size(f.free)) of \(AmigaDisk.size(f.bytes)) free", "\(AmigaDisk.size(f.free)) von \(AmigaDisk.size(f.bytes)) frei"))
+                    .font(theme.font(10)).foregroundColor(theme.secondaryText).lineLimit(1)
+            }
+        }
+    }
+
+    private func loadDrives() async {
+        guard status.online else { return }
+        await loadDisks()
+        do {
+            // The RAM Disk takes what it needs, so Info calls it full at all times.
+            fills = try await machine.client.fillLevels(volumes: status.volumes).filter { $0.drive.uppercased() != "RAM" }
+            fillError = ""
+        } catch AmigaWireError.refused(let why) where why.hasPrefix("a command is still running") {
+            fillError = t("Fill levels: not now, a command is running in the shell.", "Füllstände: gerade nicht, in der Shell läuft ein Befehl.")
+        } catch { fillError = t("Fill levels: ", "Füllstände: ") + error.localizedDescription }
     }
 
     private func loadDisks() async {

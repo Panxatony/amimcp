@@ -69,6 +69,10 @@ enum Theme: String, CaseIterable, Identifiable {
     var disabled: Color { pick(WB1.white.opacity(0.5), WB3.darkGray, Color(nsColor: .tertiaryLabelColor)) }
     var error: Color { pick(WB1.orange, .red, .red) }
     var warning: Color { pick(WB1.orange, WB3.amber, .orange) }
+    /// The filled part of a bar, by how full it is.
+    func gauge(_ part: Double) -> Color {
+        part >= 0.97 ? error : part >= 0.9 ? warning : pick(WB1.white, WB3.blue, .accentColor)
+    }
     /// A heading inside a list.
     var section: Color { pick(WB1.black.opacity(0.35), WB3.darkGray.opacity(0.25), Color.primary.opacity(0.06)) }
     /// The drawer beside the VNC screen.

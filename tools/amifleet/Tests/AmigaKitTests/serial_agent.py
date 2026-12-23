@@ -37,6 +37,22 @@ P\tDH1\tscsi.device\t0\t0\t512\t255\t63\t2082\t65000\t444f5307\t-128\t1\tfffffff
 U\ttrackdisk.device\t0\t0\t0\t0
 U\tscsi.device\t0\t0\t512\t1048576000
 """
+INFO = """Angemeldete Datentr\xe4ger:
+Unit        Size    Used    Free Full Errs   Status   Name
+RAM:        1273K     2546       0 100%    0  Lesen/Schreiben RAM Disk
+DF0:       Kein Datentr\xe4ger eingelegt
+DH0:        1024M  1950000  147152  93%    0  Lesen/Schreiben Work
+DH1:       482,0G 20971520 83886080  20%    0  Read Only  Meine Daten
+NET:          2T      100     300  60%    0  Read/Write Falsch
+
+Verf\xfcgbare Datentr\xe4ger:
+Work [Angemeldet]
+"""
+AVAIL = """Type  Available    In-Use   Maximum   Largest
+chip    1303552     791552    2095104   1200000
+fast  256901120   11534336  268435456 200000000
+total 258204672   12325888  270530560 200000000
+"""
 MENUS = """W "Editor"
 M 0 on "Projekt"
 I 0 0 - 63488 - "O" "Laden..."
@@ -90,6 +106,8 @@ def execute(body):
         raise Err(f'a command is still running after 9s and this agent runs one at a time: "{job["cmd"]}". '
                   "Send BREAK to try to stop it, ABANDON to give up on it.")
     verb, _, arg = cmd.partition(" ")
+    if verb in ("Info", "Avail"):
+        return b"\0\0\0\0" + (INFO if verb == "Info" else AVAIL).encode("latin-1")
     if verb == "Protect":
         path, flags = shlex.split(arg)
         prot[path.split(":")[-1]] = "".join(c if c in flags else "-" for c in "hsparwed")
@@ -164,7 +182,7 @@ def handle(code, body):
                            for n in os.listdir(root)).encode("latin-1")
         return "".join(f"F\t0\t----rwed\t01-Jan-99 00:00:00\t{n}\n" for n in files).encode()
     if code == 0x06:
-        return b"agent=amiagent 0.17.1\ncpu=68060\nkickstart=47.13\nvolumes=Work,RAM Disk\n"
+        return b"agent=amiagent 0.17.1\ncpu=68060\nchipram_free=1303552\nfastram_free=256901120\nkickstart=47.13\nvolumes=Work,RAM Disk\n"
     if code == 0x07:                        # one 4x1 HAM6 line, or EHB on screen 1
         ehb = len(body) >= 9 and body[8] == 1
         pal = [(0, 0, 0), (0x10, 0x20, 0x30)] + [(0, 0, 0)] * 62

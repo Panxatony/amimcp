@@ -195,7 +195,12 @@ struct MachineTile: View {
                 VStack(alignment: .leading, spacing: 3) {
                     row("Agent", status.agent)
                     row("CPU", "\(status.cpu)  KS \(status.kickstart)")
-                    row("RAM", status.ramLine())
+                    if let chip = status.ram(status.memory?.chip, "chipram_free") {
+                        ramRow("Chip", chip)
+                        if let fast = status.ram(status.memory?.fast, "fastram_free") { ramRow("Fast", fast) }
+                    } else {
+                        row("RAM", status.ramLine())
+                    }
                     if status.online, let lease = status.lease, lease.blocksUs {
                         Text(leaseText(lease)).font(theme.font(10)).foregroundColor(theme.error)
                             .lineLimit(2)
@@ -236,6 +241,16 @@ struct MachineTile: View {
         let left = l.secondsLeft >= 60 ? "\(l.secondsLeft / 60) min" : "\(l.secondsLeft) s"
         return t("In use by \(l.holder), \(left) left", "Belegt von \(l.holder), noch \(left)")
             + (l.note.isEmpty ? "" : ": \(l.note)")
+    }
+
+    private func ramRow(_ label: String, _ ram: (free: Int, used: Double)) -> some View {
+        HStack(spacing: 6) {
+            Text(label).font(theme.font(11)).foregroundColor(theme.secondaryText)
+                .frame(width: 44, alignment: .leading)
+            FillBar(part: ram.used).frame(width: 90)
+            Text(t("\(MachineStatus.ramSize(ram.free)) free", "\(MachineStatus.ramSize(ram.free)) frei"))
+                .font(theme.font(11)).foregroundColor(theme.text).lineLimit(1)
+        }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
@@ -338,4 +353,24 @@ struct ScanSheet: View {
         .frame(width: 420)
         .background(theme.background)
     }
+}
+
+/// How full something is: blue, then amber from 90 %, red from 97 %.
+struct FillBar: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    let part: Double
+
+    var body: some View {
+        GeometryReader { g in
+            Rectangle().fill(theme.gauge(part)).frame(width: g.size.width * min(1, max(0, part)))
+        }
+        .frame(height: 8)
+        .background(theme.section)
+        .overlay(Rectangle().stroke(theme.outline, lineWidth: 0.5))
+        .help(t("\(percent) % in use", "\(percent) % belegt"))
+        .accessibilityElement()
+        .accessibilityLabel(t("\(percent) % in use", "\(percent) % belegt"))
+    }
+    private var percent: Int { Int((part * 100).rounded()) }
 }

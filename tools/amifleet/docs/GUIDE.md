@@ -88,7 +88,8 @@ Each tile polls its machine every few seconds and shows:
 
 - a **status light** — green when the agent answers, red when it doesn't;
 - **round-trip latency** in milliseconds;
-- the **agent version**, **CPU** and **Kickstart**, and **free Chip / Fast RAM**.
+- the **agent version**, **CPU** and **Kickstart**, and **free Chip / Fast RAM**,
+  with a bar for how much is in use. Bars turn amber from 90 % and red from 97 %.
 
 A machine that goes offline keeps its last-known details (greyed) and shows why
 it can't be reached — `Host is down`, `connect timeout`, and so on — so you can
@@ -150,7 +151,10 @@ the input line offers:
 The Amiga runs one command at a time, so the next one has to wait for either.
 
 **Report** shows every field the agent publishes and, under **Drives**, the disks and
-partitions with their size and file system (agent 0.14+).
+partitions with their size and file system (agent 0.14+), each with a bar for how full
+it is. The bars are read when the window opens and on **Refresh**, with the AmigaDOS
+command `Info`; while a command runs in the shell they have to wait. A drive whose
+figures can't be made out has no bar.
 
 **ARexx** opens a window for scripts. It lists the programs that can be controlled;
 click one to start a script for it. ⌘R runs the script, ⌘S keeps it for all your
