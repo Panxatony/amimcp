@@ -105,7 +105,10 @@ if [ -n "$MAKE_DMG" ]; then
     cp -R "$APPDIR" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
     hdiutil create -volname "amifleet" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
     codesign --force $TIMESTAMP --sign "$IDENTITY" "$DMG"
-    if [ -n "$NOTARIZE" ]; then xcrun stapler staple "$DMG" || echo "   (DMG staple optional)"; fi
+    if [ -n "$NOTARIZE" ]; then
+        xcrun notarytool submit "$DMG" --keychain-profile "$NOTARIZE" --wait
+        xcrun stapler staple "$DMG"
+    fi
     echo "==> Shipped: $DMG"
 else
     echo "==> Signed app at $APPDIR (run with --notarize <profile> to notarize + DMG)"
