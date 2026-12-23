@@ -8,13 +8,15 @@ MODE: new, or old (no PUTRANGE, ABANDON, REBOOT or LEASES). Uploads land in
 DIR. "sleep N" and "stubborn N" (ignores BREAK) are the only slow commands.
 Prints one line per request: its code and, for text payloads, the text.
 """
-import os, socket, struct, sys, threading, time, zlib
+import os, shlex, socket, struct, sys, threading, time, zlib
 
 port, mode, root = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 files = {}                  # T: captures; None while the command holds them open
 job = None
 seq = 0
 damage = 1                  # how many pieces of "damaged" get a wrong checksum
+prot = {"script": "-s--rwed"}
+full = 1                    # how many writes to an existing "full" run out of disk
 drops = 1                   # how many pieces of "flaky" lose their connection
 
 
@@ -59,6 +61,10 @@ def execute(body):
         raise Err(f'a command is still running after 9s and this agent runs one at a time: "{job["cmd"]}". '
                   "Send BREAK to try to stop it, ABANDON to give up on it.")
     verb, _, arg = cmd.partition(" ")
+    if verb == "Protect":
+        path, flags = shlex.split(arg)
+        prot[path.split(":")[-1]] = "".join(c if c in flags else "-" for c in "hsparwed")
+        return b"\0\0\0\0"
     if verb not in ("sleep", "stubborn"):
         return b"\0\0\0\0" + cmd.encode("latin-1")
     seq += 1
@@ -79,7 +85,7 @@ def execute(body):
 
 
 def put(body, ranged):
-    global damage, drops
+    global damage, drops, full
     off = 0
     if ranged:
         (off,), body = struct.unpack(">I", body[:4]), body[4:]
@@ -89,6 +95,11 @@ def put(body, ranged):
         drops -= 1
         raise Drop
     path = os.path.join(root, name)
+    if name == "full" and os.path.exists(path) and full:
+        full = 0
+        open(path, "wb").write(data[:3])
+        raise Err("write failed (disk full or connection lost)")
+    prot.pop(name, None)
     with open(path, "r+b" if off else "wb") as fh:
         fh.seek(off)
         fh.write(data)
@@ -104,7 +115,13 @@ def handle(code, body):
     if code == 0x02:
         return execute(body)
     if code == 0x03:
-        name = body.decode("latin-1").removeprefix("T:")
+        name = body.decode("latin-1")
+        if not name.startswith("T:"):
+            try:
+                return open(os.path.join(root, name.split(":")[-1]), "rb").read()
+            except FileNotFoundError:
+                raise Err(f'cannot open "{name}" for reading (DOS error 205)')
+        name = name.removeprefix("T:")
         if name not in files:
             raise Err(f'cannot open "T:{name}" for reading (DOS error 205)')
         if files[name] is None:
@@ -113,9 +130,12 @@ def handle(code, body):
     if code == 0x04:
         return put(body, False)
     if code == 0x05:
+        if body != b"T:":
+            return "".join(f"F\t0\t{prot.get(n, '----rwed')}\t01-Jan-99 00:00:00\t{n}\n"
+                           for n in os.listdir(root)).encode("latin-1")
         return "".join(f"F\t0\t----rwed\t01-Jan-99 00:00:00\t{n}\n" for n in files).encode()
     if code == 0x06:
-        return b"agent=amiagent 0.17.1\ncpu=68060\nkickstart=47.13\n"
+        return b"agent=amiagent 0.17.1\ncpu=68060\nkickstart=47.13\nvolumes=Work,RAM Disk\n"
     if code == 0x07:                        # one 4x1 HAM6 line, or EHB for region x=1
         ehb = len(body) >= 2 and body[1] == 1
         pal = [(0, 0, 0), (0x10, 0x20, 0x30)] + [(0, 0, 0)] * 62

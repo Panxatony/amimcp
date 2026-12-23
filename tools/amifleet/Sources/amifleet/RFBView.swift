@@ -284,7 +284,7 @@ struct RFBView: View {
                 }
                 if showFiles {
                     Divider()
-                    FilesPanel(client: machine.client)
+                    FilesPanel(machine: machine)
                 }
             }
         }

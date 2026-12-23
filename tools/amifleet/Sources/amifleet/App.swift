@@ -1,7 +1,8 @@
-// App.swift — amifleet entry point. Three window kinds: the fleet board,
-// a detail (report + shell) window per machine, and a live screen per machine.
+// App.swift — amifleet entry point. Window kinds: the fleet board and,
+// per machine, report + shell, live screen, VNC and files; an editor per file.
 
 import SwiftUI
+import AmigaKit
 
 @main
 struct AmifleetApp: App {
@@ -15,7 +16,7 @@ struct AmifleetApp: App {
                 .themedWindow()
         }
         .defaultSize(width: 720, height: 420)
-        .commands { ThemeCommands() }
+        .commands { ThemeCommands(); TextEditingCommands() }
 
         Settings { SettingsView().themedWindow() }
 
@@ -45,10 +46,33 @@ struct AmifleetApp: App {
             }
         }
         .defaultSize(width: 1000, height: 640)
+
+        WindowGroup("Files", id: "files", for: UUID.self) { $id in
+            if let m = fleet.machine(id) {
+                FilesView(machine: m).themedWindow()
+            }
+        }
+        .defaultSize(width: 460, height: 520)
+
+        WindowGroup("Editor", id: "edit", for: EditTarget.self) { $target in
+            if let target, let m = fleet.machine(target.machine) {
+                TextEditorView(machine: m, path: target.path).themedWindow()
+            }
+        }
+        .defaultSize(width: 680, height: 560)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard sender.windows.contains(where: { $0.isVisible && $0.isDocumentEdited }) else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = Language.t("Quit without saving your changes?", "Beenden, ohne die Änderungen zu sichern?")
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        alert.addButton(withTitle: Language.t("Quit", "Beenden"))
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `swift run` starts us as a bare executable; claim a real UI presence.
         NSApp.setActivationPolicy(.regular)

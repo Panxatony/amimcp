@@ -413,6 +413,14 @@ extension AmigaClient {
         return out
     }
 
+    /// The mounted volumes as directory entries, named without the colon.
+    public func volumes() async throws -> [AmigaDirEntry] {
+        (try await info()["volumes"] ?? "").split(separator: ",").map {
+            AmigaDirEntry(isDir: true, isLink: false, size: 0, protection: "", date: "", name: String($0))
+        }
+        .sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+
     /// List the Amiga's public message ports — what ARexx can `address`.
     public func rexxPorts() async throws -> [String] {
         let body = try await detached { try request(Self.cmdRexxPorts) }

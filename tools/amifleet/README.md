@@ -30,6 +30,8 @@ In English and German.
   Universal: works on any screen, even a Guru. A full 1080p RTG frame is a
   multi-megabyte, multi-second fetch on a real 68060; the header shows the fetch
   time so slowness is visible, not mysterious.
+- **Files** — browse the drives and edit text files such as `S:Startup-Sequence`,
+  with a backup copy and a check of what was written.
 - **VNC** — a real, smooth remote desktop via an embedded RFB client (no macOS
   Screen Sharing, which can't complete a session with AmiVNC's 2001-era RFB).
   It speaks RFB 3.3 straight to [AmiVNC](http://aminet.net/comm/tcp/AmiVNC.lha)
@@ -107,6 +109,8 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   The agent serves one connection at a time and accepts nothing while it waits
   for an EXEC, so the shell waits 5 s at most and then follows the command
   through its capture file in `T:`.
+- `AmigaKit/TextFiles.swift` — load and save text files: charset, line ends, backup,
+  read-back check, protection bits. `TextEditorView.swift` is the window.
 - `AmigaKit/AmigaText.swift` — Latin-1 in both directions; the wire is not UTF-8.
 - `AmigaKit/TLSTransport.swift` — optional TLS (plain port + 1) with a pinned
   certificate. Plain is used only for an agent that never answered over TLS.

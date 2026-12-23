@@ -16,7 +16,7 @@ struct FleetView: View {
     @State private var rebootError: String?
     @State private var forgetting: Machine?       // confirming "Forget certificate"
 
-    private let columns = [GridItem(.adaptive(minimum: 300), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 340), spacing: 12)]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,6 +51,7 @@ struct FleetView: View {
                                 .contextMenu {
                                     Button(t("Open Screen", "Bildschirm öffnen")) { openWindow(id: "screen", value: m.id) }
                                     Button(t("Open VNC", "VNC öffnen")) { openWindow(id: "vnc", value: m.id) }
+                                    Button(t("Files", "Dateien")) { openWindow(id: "files", value: m.id) }
                                     Button(t("Report & Shell", "Bericht & Shell")) { openWindow(id: "detail", value: m.id) }
                                     Button(t("Edit…", "Bearbeiten…")) { editing = m }
                                     if let st = fleet.status[m.id], st.online, st.supports(.reboot) {
@@ -211,6 +212,9 @@ struct MachineTile: View {
                 Button("VNC") { openWindow(id: "vnc", value: machine.id) }
                     .themedButton().disabled(!status.online)
                     .help(t("Native VNC view (starts AmiVNC and renders it in amifleet)", "Eigene VNC-Ansicht (startet AmiVNC und zeigt es in amifleet)"))
+                Button(t("Files", "Dateien")) { openWindow(id: "files", value: machine.id) }
+                    .themedButton().disabled(!status.online)
+                    .help(t("Browse the Amiga's drives and edit text files", "Laufwerke durchsuchen und Textdateien bearbeiten"))
                 Button(t("Report", "Bericht")) { openWindow(id: "detail", value: machine.id) }
                     .themedButton()
                 Spacer()

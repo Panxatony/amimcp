@@ -96,6 +96,17 @@ tell "switched off" from "wrong token" at a glance.
 Two buttons on every tile: **Screen** opens the live view, **Report** opens the
 report-and-shell window. **Refresh** in the toolbar re-polls everything now.
 
+**Files** on a tile browses the Amiga's drives; **Volumes** lists them all, the RAM
+Disk included, or type a path such as `RAM:` and press Return. ✎ or a double-click opens a text
+file (up to 1 MB) in the editor; **Startup-Sequence** and **User-Startup** have
+buttons of their own. ⌘S saves. Before the first save the version you opened is
+copied to `NAME.amifleet` beside the file, and what was written is read back and
+compared. If someone changed the file meanwhile, amifleet asks before overwriting.
+
+If a broken Startup-Sequence keeps the Amiga from booting: hold both mouse
+buttons at power-on, choose **Boot With No Startup-Sequence**, then type
+`Copy S:Startup-Sequence.amifleet S:Startup-Sequence`.
+
 An **orange light** means the Amiga is there but reserved by another client (an AI
 session, say) or paused at its keyboard; the tile says by whom and for how long.
 Shell, screen and files are refused until then (agent 0.17+).
