@@ -29,7 +29,9 @@ final class TestAgent {
     }
     func frames(_ kind: String) -> [String] { lines.filter { $0.hasPrefix(kind + " ") } }
     func stop() {
-        process.terminate(); process.waitUntilExit()
+        process.terminate()
+        // Not waitUntilExit: after a @MainActor test it never hears of the exit.
+        for _ in 0..<100 where process.isRunning { usleep(20_000) }
         try? FileManager.default.removeItem(at: dir)
     }
 }

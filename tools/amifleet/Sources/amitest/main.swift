@@ -259,7 +259,7 @@ Task {
                 log("  W \(win.displayTitle)\(win.active ? " [active]" : "") "
                     + "@\(win.x),\(win.y) \(win.w)×\(win.h) — \(win.gadgets.count) gadget(s)")
                 for g in win.gadgets.prefix(12) {
-                    log("    G#\(g.gadgetID) \(g.kind) \"\(g.display)\" -> selector \"\(g.selector)\"")
+                    log("    G#\(g.gadgetID) \(g.kind) \"\(g.display)\" -> selector \"\((tree.address(of: g)?.gadget ?? "-"))\"")
                 }
             }
             return

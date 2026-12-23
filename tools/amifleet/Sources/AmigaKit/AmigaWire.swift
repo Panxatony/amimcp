@@ -31,12 +31,20 @@ public struct AmigaScreenshot {
     public let rgba: [UInt8]
 }
 
-public struct AmigaScreenInfo {
+public struct AmigaScreenInfo: Equatable, Sendable {
+    /// 0 is the frontmost, and the only one that takes input.
     public let index: Int
     public let width: Int
     public let height: Int
     public let depth: Int
     public let title: String
+
+    /// Find this screen again in a newer list: screens have no lasting id, and
+    /// the index changes whenever one is opened or moved to the front.
+    public func find(in list: [AmigaScreenInfo]) -> AmigaScreenInfo? {
+        list.filter { $0.title == title && $0.width == width && $0.height == height && $0.depth == depth }
+            .min { abs($0.index - index) < abs($1.index - index) }
+    }
 }
 
 public struct AmigaDirEntry: Identifiable, Hashable, Sendable {
@@ -385,8 +393,14 @@ extension AmigaClient {
         return out
     }
 
-    public func regionHash() async throws -> UInt32 {
-        let body = try await detached { try request(Self.cmdHash) }
+    /// Payload for a whole screen by index; empty (the front one) also suits
+    /// agents that know no index.
+    private static func whole(_ screen: Int) -> Data {
+        screen == 0 ? Data() : Data([0, 0, 0, 0, 0, 0, 0, 0, UInt8(clamping: screen)])
+    }
+
+    public func regionHash(screen: Int = 0) async throws -> UInt32 {
+        let body = try await detached { try request(Self.cmdHash, Self.whole(screen)) }
         guard body.count >= 4 else { throw AmigaWireError.unreachable("short HASH reply") }
         return body.prefix(4).withUnsafeBytes { UInt32(bigEndian: $0.load(as: UInt32.self)) }
     }
@@ -555,8 +569,8 @@ extension AmigaClient {
         return AmigaText.decode(body)
     }
 
-    public func screenshot(timeout: TimeInterval = 60) async throws -> AmigaScreenshot {
-        let body = try await detached { try request(Self.cmdShot, Data(), timeout: timeout) }
+    public func screenshot(screen: Int = 0, timeout: TimeInterval = 60) async throws -> AmigaScreenshot {
+        let body = try await detached { try request(Self.cmdShot, Self.whole(screen), timeout: timeout) }
         guard body.count >= 8 else { throw AmigaWireError.unreachable("short SHOT reply") }
         let fmt = body[0]
         let width = Int(body[2]) << 8 | Int(body[3])

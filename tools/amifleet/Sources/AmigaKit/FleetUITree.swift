@@ -14,12 +14,7 @@ public struct FleetUIGadget: Identifiable, Hashable {
     public let state: String
     public let label: String
     public let value: String
-    /// A stable selector for uiClick: prefer the label, else the role, else the id.
-    public var selector: String {
-        if !label.isEmpty { return label }
-        if kind != "gadget" { return kind }
-        return String(gadgetID)
-    }
+    public var isText: Bool { kind == "string" && state != "disabled" }
     public var display: String {
         var s = label.isEmpty ? "(\(kind))" : label
         if !value.isEmpty { s += " = \(value)" }
@@ -44,6 +39,23 @@ public struct FleetUITree {
     public init(screen: String, windows: [FleetUIWindow]) {
         self.screen = screen
         self.windows = windows
+    }
+
+    /// How to name a gadget to UIACT so that the agent finds this one and no
+    /// other, or nil. It takes the first match for a label, role or id, so each
+    /// is tried here by the agent's own rules. The window goes by index: the
+    /// agent compares real titles, but UITREE blanks out their umlauts.
+    public func address(of g: FleetUIGadget) -> (window: String, gadget: String)? {
+        guard let win = windows.first(where: { $0.gadgets.contains(g) }) else { return nil }
+        for name in [g.label, String(g.gadgetID), g.kind] where !name.isEmpty {
+            let isID = name.allSatisfy { ("0"..."9").contains($0) }
+            let first = win.gadgets.first {
+                isID ? $0.gadgetID == Int(name)
+                     : $0.label.lowercased().contains(name.lowercased()) || $0.kind.contains(name.lowercased())
+            }
+            if first == g { return (String(win.index), name) }
+        }
+        return nil
     }
 
     public static func parse(_ text: String) -> FleetUITree {

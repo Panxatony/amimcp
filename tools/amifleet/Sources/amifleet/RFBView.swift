@@ -427,7 +427,7 @@ struct RFBView: View {
 /// onDisappear can be skipped for closing windows (state restoration keeps
 /// the hierarchy alive), and a VNC session that outlives its window keeps
 /// streaming the Amiga's framebuffer forever - see the flicker bug.
-private struct WindowCloseObserver: NSViewRepresentable {
+struct WindowCloseObserver: NSViewRepresentable {
     let onClose: () -> Void
     func makeNSView(context: Context) -> NSView { Tracker(onClose: onClose) }
     func updateNSView(_ nsView: NSView, context: Context) {}

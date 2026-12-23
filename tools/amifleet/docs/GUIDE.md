@@ -147,7 +147,9 @@ The Amiga runs one command at a time, so the next one has to wait for either.
 
 ![A live 1080p RTG desktop over the network](live-screen.png)
 
-**Screen** opens a live view of the machine's frontmost display. amifleet is
+**Screen** opens a live view of the machine's frontmost display; the menu in its title
+bar picks another one, say to see the Workbench behind a crashed program. Screens
+further back are view only, because the Amiga takes input on the front one. amifleet is
 frugal about it: twice a second it asks the agent only whether the screen has
 *changed* (a cheap checksum, no pixels), and pulls a full frame only when it
 has. The header shows each frame's size and how long it took to fetch — a small
@@ -155,6 +157,13 @@ palette screen is instant; a full 1920×1080 truecolour RTG desktop is several
 megabytes and takes a few seconds on a real 68060, which is normal.
 
 - **Click** anywhere to click there on the Amiga (left/right/middle mouse).
+- **Drag** windows, icons and scrollbars as usual.
+- **Amiga menus** open as on the Amiga: hold the right mouse button (or Ctrl and the
+  left one), move to the item, let go. On a large RTG screen the picture lags
+  behind; the menu list under **Inspect** is quicker.
+- **Inspect** lists windows and their gadgets: click one to press it, or ✎ to fill in a
+  text field. **Menus** there shows the active window's menus; items with a
+  shortcut can be picked directly.
 - **Type** to send keystrokes — text goes through the Amiga's own keymap, so
   your umlauts and symbols come out right.
 - **Special keys** — Return, Tab, Esc, arrows, function keys, Delete — are
@@ -162,10 +171,9 @@ megabytes and takes a few seconds on a real 68060, which is normal.
 - **Pause** freezes the refresh (handy on a slow RTG link, or to stop pulling
   frames while you read).
 
-**One limitation:** clicks move the Intuition pointer, which normal Workbench
-and application windows follow. Programs that read the mouse *directly* — SDL
-games, ScummVM — keep their own cursor and won't follow a remote click. Drive
-those at the machine itself.
+**Games.** Programs that read the mouse *directly* — ScummVM and other SDL games —
+ignore ordinary clicks. Turn on **Game mouse** for those: amifleet then pushes the
+pointer into the corner and moves it from there, so a click takes about a second.
 
 ---
 

@@ -22,11 +22,13 @@ In English and German.
   and adds every agent it finds.
 - **Report & Shell** — the full `INFO` report, plus an AmigaDOS shell that runs
   commands through `EXEC` and shows the return code and captured output.
-- **Live screen** ("Screen") — the machine's frontmost screen, refreshed the way
+- **Live screen** ("Screen") — the machine's frontmost screen (or one behind it, view only), refreshed the way
   the protocol intends: poll the cheap `HASH` twice a second (no pixels move)
   and pull a full `SHOT` only when the checksum changes. Mouse clicks and the
   keyboard are forwarded through `INPUT`, mapped from the fitted image back to
-  real Amiga screen pixels. Chunky pixels are shown unscaled — no smoothing.
+  real Amiga screen pixels: drags and right-button menus included, by deltas for
+  SDL programs if **Game mouse** is on. **Inspect** drives gadgets, text fields and
+  menus by name. Chunky pixels are shown unscaled — no smoothing.
   Universal: works on any screen, even a Guru. A full 1080p RTG frame is a
   multi-megabyte, multi-second fetch on a real 68060; the header shows the fetch
   time so slowness is visible, not mysterious.
@@ -109,6 +111,8 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   The agent serves one connection at a time and accepts nothing while it waits
   for an EXEC, so the shell waits 5 s at most and then follows the command
   through its capture file in `T:`.
+- `AmigaKit/RemoteInput.swift` — gestures as `INPUT SCRIPT`, the ordered input queue,
+  `UIACT settext`, `MENUS`.
 - `AmigaKit/TextFiles.swift` — load and save text files: charset, line ends, backup,
   read-back check, protection bits. `TextEditorView.swift` is the window.
 - `AmigaKit/AmigaText.swift` — Latin-1 in both directions; the wire is not UTF-8.

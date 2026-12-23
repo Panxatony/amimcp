@@ -20,6 +20,29 @@ full = 1                    # how many writes to an existing "full" run out of d
 drops = 1                   # how many pieces of "flaky" lose their connection
 
 
+UITREE = """S 0 640x256 depth=4 "Workbench"
+W 0 0 0 640x256 - "Pr fung"
+G 1 10 10 60x12 button - "OK"
+G 2 10 30 200x12 string - "" "alt"
+G 3 10 50 200x12 string - "Name" "x"
+G 7 10 70 60x12 button - "OK 2"
+G 7 80 70 60x12 button - "OK 3"
+G 7 80 90 60x12 button - "OK 3"
+W 1 0 0 300x100 active ""
+G 1 10 10 60x12 button - "OK"
+"""
+MENUS = """W "Editor"
+M 0 on "Projekt"
+I 0 0 - 63488 - "O" "Laden..."
+I 0 1 - 63520 - "" ""
+I 0 2 - 63552 disabled "S" "Sichern"
+M 1 on "Extras"
+I 1 0 - 1 submenu "" "Stil"
+I 1 0 0 2 checked \""" "Zitat"
+I 1 0 1 3 uncheck "" "Ohne"
+"""
+
+
 class Err(Exception):
     pass
 
@@ -136,11 +159,24 @@ def handle(code, body):
         return "".join(f"F\t0\t----rwed\t01-Jan-99 00:00:00\t{n}\n" for n in files).encode()
     if code == 0x06:
         return b"agent=amiagent 0.17.1\ncpu=68060\nkickstart=47.13\nvolumes=Work,RAM Disk\n"
-    if code == 0x07:                        # one 4x1 HAM6 line, or EHB for region x=1
-        ehb = len(body) >= 2 and body[1] == 1
+    if code == 0x07:                        # one 4x1 HAM6 line, or EHB on screen 1
+        ehb = len(body) >= 9 and body[8] == 1
         pal = [(0, 0, 0), (0x10, 0x20, 0x30)] + [(0, 0, 0)] * 62
         px = bytes([1, 33, 0, 32]) if ehb else bytes([0x01, 0x2F, 0x3A, 0x15])
         return struct.pack(">BBHHH", 1, 2 if ehb else 1, 4, 1, 64) + b"".join(map(bytes, pal)) + px
+    if code == 0x08:
+        return b""
+    if code == 0x0A:
+        return b"\x02" + b"".join(struct.pack(">BHHBIB", i, 4, 1, 6, 0, len(t)) + t
+                                 for i, t in enumerate((b"Spiel", b"Workbench")))
+    if code == 0x0C:
+        return struct.pack(">I", body[8] if len(body) >= 9 else 0)
+    if code == 0x0D:
+        return UITREE.encode("latin-1")
+    if code == 0x0E:
+        return b"ok"
+    if code == 0x0F:
+        return MENUS.encode("latin-1")
     if code == 0x09:
         if not job:
             raise Err("no command is running")
@@ -174,7 +210,8 @@ while True:
     try:
         head = exact(s, 12)
         body = exact(s, struct.unpack(">I", head[8:])[0])
-        print(head[4], body[2:].decode("latin-1") if head[4] == 2 else "", flush=True)
+        print(head[4], body[2:].decode("latin-1") if head[4] == 2 else
+              body.hex() if head[4] == 8 else body.decode("latin-1") if head[4] == 14 else "", flush=True)
         try:
             status, reply = 0, handle(head[4], body)
         except Err as e:
