@@ -16,6 +16,9 @@ final class FilesModel: ObservableObject {
     @Published var entries: [AmigaDirEntry] = []
     @Published var status = ""
     @Published var loading = false
+    /// Where `entries` are from: while a drawer loads, `path` is ahead of them.
+    private(set) var base = ""
+    private var opened = Date.distantPast
 
     let client: AmigaClient
 
@@ -32,11 +35,11 @@ final class FilesModel: ObservableObject {
             do {
                 let list = path.isEmpty ? try await client.volumes() : try await client.listDir(path)
                 guard path == self.path else { return }         // moved on meanwhile
-                entries = list
+                entries = list; base = path
                 status = Language.t("\(list.count) items", "\(list.count) Objekte")
             } catch {
                 guard path == self.path else { return }
-                entries = []
+                entries = []; base = path
                 status = Language.t("can’t read \(shown): \(error.localizedDescription)",
                                     "\(shown) nicht lesbar: \(error.localizedDescription)")
             }
@@ -45,8 +48,11 @@ final class FilesModel: ObservableObject {
     }
 
     func open(_ e: AmigaDirEntry) {
-        guard e.isDir else { return }
-        path = path.isEmpty ? e.name + ":" : Self.join(path, e.name); load()
+        // One click opens, so the second of a double click must not open again:
+        // neither this drawer inside itself nor what has just appeared there.
+        guard e.isDir, !loading, Date().timeIntervalSince(opened) > NSEvent.doubleClickInterval else { return }
+        opened = Date()
+        path = base.isEmpty ? e.name + ":" : Self.join(base, e.name); load()
     }
 
     func up() {
@@ -62,7 +68,7 @@ final class FilesModel: ObservableObject {
 
     /// Lazy drag-to-Finder: the file downloads only if the drop is accepted.
     func itemProvider(for e: AmigaDirEntry) -> NSItemProvider {
-        let full = Self.join(path, e.name)
+        let full = Self.join(base, e.name)
         let client = self.client
         let provider = NSItemProvider()
         provider.suggestedName = e.name
@@ -87,7 +93,7 @@ final class FilesModel: ObservableObject {
 
     /// Save-panel fallback (and the obvious button for people who don't drag).
     func save(_ e: AmigaDirEntry) {
-        let full = Self.join(path, e.name)
+        let full = Self.join(base, e.name)
         let panel = NSSavePanel()
         panel.nameFieldStringValue = e.name
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -182,15 +188,15 @@ struct FilesPanel: View {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(model.entries) { e in
                         FileRow(entry: e,
-                                volume: model.path.isEmpty,
+                                volume: model.base.isEmpty,
                                 onOpen: { model.open(e) },
                                 provider: { model.itemProvider(for: e) },
                                 onSave: { model.save(e) },
                                 onEdit: {
                                     openWindow(id: "edit", value: EditTarget(
-                                        machine: machine.id, path: FilesModel.join(model.path, e.name)))
+                                        machine: machine.id, path: FilesModel.join(model.base, e.name)))
                                 },
-                                onFollow: { follow(FilesModel.join(model.path, e.name)) })
+                                onFollow: { follow(FilesModel.join(model.base, e.name)) })
                     }
                 }
             }

@@ -96,7 +96,8 @@ it can't be reached — `Host is down`, `connect timeout`, and so on — so you 
 tell "switched off" from "wrong token" at a glance.
 
 Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
-**Tasks**. Right-click the tile for **Report**, **VNC** and **ARexx**. **Refresh**
+**Tasks**. Right-click the tile for **Report**, **Boot sequence**, **VNC** and
+**ARexx**. **Refresh**
 in the toolbar re-polls everything now.
 
 **Files** on a tile browses the Amiga's drives; **Volumes** lists them all, the RAM
@@ -155,6 +156,15 @@ partitions with their size and file system (agent 0.14+), each with a bar for ho
 it is. The bars are read when the window opens and on **Refresh**, with the AmigaDOS
 command `Info`; while a command runs in the shell they have to wait. A drive whose
 figures can't be made out has no bar.
+
+**Boot sequence** shows what the Amiga is told to run when it starts, as a tree:
+`S:Startup-Sequence`, the scripts it calls, and what is loaded from `DEVS:DOSDrivers`,
+`DEVS:Monitors` and `SYS:WBStartup`. It only reads. Double-click a line to edit the
+script. AmigaOS keeps no record of a boot, so this is the plan, not what happened: of
+an `If` you see every branch. *running* means a program of that name is active now;
+many finish on purpose. *icon only* is an icon in `WBStartup` that names no program. *missing* means the Amiga can't find the file;
+*not there, skipped* that the script allows for it with `If EXISTS`. Tokens and
+passwords in the scripts are shown as ••••.
 
 **ARexx** opens a window for scripts. It lists the programs that can be controlled;
 click one to start a script for it. ⌘R runs the script, ⌘S keeps it for all your
