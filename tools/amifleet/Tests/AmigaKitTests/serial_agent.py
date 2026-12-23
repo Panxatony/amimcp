@@ -31,6 +31,12 @@ G 7 80 90 60x12 button - "OK 3"
 W 1 0 0 300x100 active ""
 G 1 10 10 60x12 button - "OK"
 """
+DEVICES = """P\tDF0\ttrackdisk.device\t0\t0\t512\t2\t11\t0\t79\t444f5300\t5\t2\t7ffffffe\t0
+P\tDH0\tscsi.device\t0\t0\t512\t16\t63\t2\t2081\t50465303\t0\t1\tfffffffe\t1fe00
+P\tDH1\tscsi.device\t0\t0\t512\t255\t63\t2082\t65000\t444f5307\t-128\t1\tfffffffe\t1fe00
+U\ttrackdisk.device\t0\t0\t0\t0
+U\tscsi.device\t0\t0\t512\t1048576000
+"""
 MENUS = """W "Editor"
 M 0 on "Projekt"
 I 0 0 - 63488 - "O" "Laden..."
@@ -177,6 +183,18 @@ def handle(code, body):
         return b"ok"
     if code == 0x0F:
         return MENUS.encode("latin-1")
+    if code == 0x12:
+        src = body.decode("latin-1")
+        if "'TASKPRI" in src:
+            name = src.split('"')[1]
+            return b"\0\0\0\0" + (b"!gone" if name == "weg" else (name + " pri 0 -> -1").encode("latin-1"))
+        if "'TASKLIST'" in src:
+            return b"\0\0\0\0" + b"input.device (20), RAM (10), amiagent (0), imp3, Player (0)"
+        return b"\0\0\0\x0a" if "kaputt" in src else b"\0\0\0\0" + b"42"
+    if code == 0x13:
+        return b"REXX\nDOPUS.1\nAMIAGENT\nIDCMP\nrexx_ced\nDOPUS.1\n"
+    if code == 0x15:
+        return DEVICES.encode("latin-1")
     if code == 0x09:
         if not job:
             raise Err("no command is running")
@@ -211,7 +229,7 @@ while True:
         head = exact(s, 12)
         body = exact(s, struct.unpack(">I", head[8:])[0])
         print(head[4], body[2:].decode("latin-1") if head[4] == 2 else
-              body.hex() if head[4] == 8 else body.decode("latin-1") if head[4] == 14 else "", flush=True)
+              body.hex() if head[4] == 8 else body.decode("latin-1") if head[4] in (14, 18) else "", flush=True)
         try:
             status, reply = 0, handle(head[4], body)
         except Err as e:

@@ -17,6 +17,7 @@ public struct AgentVersion: Comparable, Sendable {
 
     public static func < (a: Self, b: Self) -> Bool { (a.major, a.minor) < (b.major, b.minor) }
 
+    public static let devices = AgentVersion(0, 14)
     public static let reboot = AgentVersion(0, 15)
     public static let leases = AgentVersion(0, 17)
 }

@@ -20,8 +20,8 @@ In English and German.
   that drops offline keeps showing its last good report, greyed.
 - **Scan LAN** — sweeps the /24 of your first configured machine for port 7846
   and adds every agent it finds.
-- **Report & Shell** — the full `INFO` report, plus an AmigaDOS shell that runs
-  commands through `EXEC` and shows the return code and captured output.
+- **Report** — the full `INFO` report and the drives.
+- **Shell** — runs AmigaDOS commands through `EXEC` and shows the return code and captured output.
 - **Live screen** ("Screen") — the machine's frontmost screen (or one behind it, view only), refreshed the way
   the protocol intends: poll the cheap `HASH` twice a second (no pixels move)
   and pull a full `SHOT` only when the checksum changes. Mouse clicks and the
@@ -34,6 +34,8 @@ In English and German.
   time so slowness is visible, not mysterious.
 - **Files** — browse the drives and edit text files such as `S:Startup-Sequence`,
   with a backup copy and a check of what was written.
+- **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
+  their priority; disks and partitions in the report.
 - **VNC** — a real, smooth remote desktop via an embedded RFB client (no macOS
   Screen Sharing, which can't complete a session with AmiVNC's 2001-era RFB).
   It speaks RFB 3.3 straight to [AmiVNC](http://aminet.net/comm/tcp/AmiVNC.lha)
@@ -113,6 +115,8 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   through its capture file in `T:`.
 - `AmigaKit/RemoteInput.swift` — gestures as `INPUT SCRIPT`, the ordered input queue,
   `UIACT settext`, `MENUS`.
+- `AmigaKit/SystemTools.swift` — tasks (`TASKLIST`/`TASKPRI` on the agent's ARexx port,
+  asked piecemeal because its reply is capped at 1 KB) and `DEVICES`.
 - `AmigaKit/TextFiles.swift` — load and save text files: charset, line ends, backup,
   read-back check, protection bits. `TextEditorView.swift` is the window.
 - `AmigaKit/AmigaText.swift` — Latin-1 in both directions; the wire is not UTF-8.

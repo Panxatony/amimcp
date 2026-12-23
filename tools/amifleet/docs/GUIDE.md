@@ -93,8 +93,9 @@ A machine that goes offline keeps its last-known details (greyed) and shows why
 it can't be reached — `Host is down`, `connect timeout`, and so on — so you can
 tell "switched off" from "wrong token" at a glance.
 
-Two buttons on every tile: **Screen** opens the live view, **Report** opens the
-report-and-shell window. **Refresh** in the toolbar re-polls everything now.
+Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
+**Tasks**. Right-click the tile for **Report**, **VNC** and **ARexx**. **Refresh**
+in the toolbar re-polls everything now.
 
 **Files** on a tile browses the Amiga's drives; **Volumes** lists them all, the RAM
 Disk included, or type a path such as `RAM:` and press Return. ✎ or a double-click opens a text
@@ -123,10 +124,9 @@ comes back on the board only if amiagent starts at boot.
 
 ---
 
-## 6. Report & Shell
+## 6. Shell, report, ARexx and tasks
 
-The **Report** window has the full system report on the left — every field the
-agent publishes — and an **AmigaDOS shell** on the right. Type a command
+**Shell** opens an AmigaDOS shell. Type a command
 (`Dir SYS:`, `Version`, `Avail`, `List Work:`…), press Return, and you get the
 return code and captured output, exactly as if you were at the machine. Output
 on OS 3.2+ includes stderr.
@@ -140,6 +140,20 @@ the input line offers:
   output is lost.
 
 The Amiga runs one command at a time, so the next one has to wait for either.
+
+**Report** shows every field the agent publishes and, under **Drives**, the disks and
+partitions with their size and file system (agent 0.14+).
+
+**ARexx** opens a window for scripts. It lists the programs that can be controlled;
+click one to start a script for it. ⌘R runs the script, ⌘S keeps it for all your
+machines. What the script hands to `return` is shown; output of `say` is not. ARexx
+(RexxMast) must be running on the Amiga. **A script that never ends blocks the agent
+completely** until you type `HI` in a Shell on the Amiga. *Unfreeze IMP*, formerly a
+button in the report, is one of the scripts supplied.
+
+**Tasks** shows what is running and at which priority, and changes it (agent 0.12+).
+Be careful with priorities above 0 and with system tasks: either can lock up the
+Amiga.
 
 ---
 

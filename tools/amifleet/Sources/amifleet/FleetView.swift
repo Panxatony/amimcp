@@ -50,9 +50,14 @@ struct FleetView: View {
                             MachineTile(machine: m, status: fleet.status[m.id] ?? MachineStatus())
                                 .contextMenu {
                                     Button(t("Open Screen", "Bildschirm öffnen")) { openWindow(id: "screen", value: m.id) }
-                                    Button(t("Open VNC", "VNC öffnen")) { openWindow(id: "vnc", value: m.id) }
                                     Button(t("Files", "Dateien")) { openWindow(id: "files", value: m.id) }
-                                    Button(t("Report & Shell", "Bericht & Shell")) { openWindow(id: "detail", value: m.id) }
+                                    Button("Shell") { openWindow(id: "shell", value: m.id) }
+                                    Button("Tasks") { openWindow(id: "tasks", value: m.id) }
+                                    Divider()
+                                    Button(t("Report", "Bericht")) { openWindow(id: "detail", value: m.id) }
+                                    Button("VNC") { openWindow(id: "vnc", value: m.id) }
+                                    Button("ARexx") { openWindow(id: "arexx", value: m.id) }
+                                    Divider()
                                     Button(t("Edit…", "Bearbeiten…")) { editing = m }
                                     if let st = fleet.status[m.id], st.online, st.supports(.reboot) {
                                         Button(t("Restart Amiga…", "Amiga neu starten…")) { rebooting = m }
@@ -209,14 +214,15 @@ struct MachineTile: View {
             HStack(spacing: 8) {
                 Button(t("Screen", "Bildschirm")) { openWindow(id: "screen", value: machine.id) }
                     .themedButton().disabled(!status.online)
-                Button("VNC") { openWindow(id: "vnc", value: machine.id) }
-                    .themedButton().disabled(!status.online)
-                    .help(t("Native VNC view (starts AmiVNC and renders it in amifleet)", "Eigene VNC-Ansicht (startet AmiVNC und zeigt es in amifleet)"))
                 Button(t("Files", "Dateien")) { openWindow(id: "files", value: machine.id) }
                     .themedButton().disabled(!status.online)
                     .help(t("Browse the Amiga's drives and edit text files", "Laufwerke durchsuchen und Textdateien bearbeiten"))
-                Button(t("Report", "Bericht")) { openWindow(id: "detail", value: machine.id) }
-                    .themedButton()
+                Button("Shell") { openWindow(id: "shell", value: machine.id) }
+                    .themedButton().disabled(!status.online)
+                    .help(t("Type AmigaDOS commands", "AmigaDOS-Befehle eingeben"))
+                Button("Tasks") { openWindow(id: "tasks", value: machine.id) }
+                    .themedButton().disabled(!status.online)
+                    .help(t("Running tasks and their priorities", "Laufende Tasks und ihre Prioritäten"))
                 Spacer()
             }
             .padding(.horizontal, 8).padding(.bottom, 8)
