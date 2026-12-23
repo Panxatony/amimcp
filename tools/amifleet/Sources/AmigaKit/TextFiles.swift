@@ -131,7 +131,7 @@ extension AmigaClient {
         return bits.isEmpty ? nil : bits
     }
 
-    private static func split(_ path: String) -> (dir: String, name: String) {
+    static func split(_ path: String) -> (dir: String, name: String) {
         guard let cut = path.lastIndex(where: { $0 == "/" || $0 == ":" }) else { return ("", path) }
         return (String(path[...cut]), String(path[path.index(after: cut)...]))
     }

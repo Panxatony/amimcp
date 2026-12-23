@@ -160,7 +160,7 @@ def handle(code, body):
         return put(body, False)
     if code == 0x05:
         if body != b"T:":
-            return "".join(f"F\t0\t{prot.get(n, '----rwed')}\t01-Jan-99 00:00:00\t{n}\n"
+            return "".join(f"F\t{os.path.getsize(os.path.join(root, n))}\t{prot.get(n, '----rwed')}\t01-Jan-99 00:00:00\t{n}\n"
                            for n in os.listdir(root)).encode("latin-1")
         return "".join(f"F\t0\t----rwed\t01-Jan-99 00:00:00\t{n}\n" for n in files).encode()
     if code == 0x06:
@@ -183,6 +183,16 @@ def handle(code, body):
         return b"ok"
     if code == 0x0F:
         return MENUS.encode("latin-1")
+    if code == 0x14:
+        off, length = struct.unpack(">II", body[:8])
+        name = body[8:].decode("latin-1")
+        path = os.path.join(root, name.split(":")[-1])
+        if not os.path.exists(path) or os.path.exists(path + ".lock"):
+            raise Err(f'cannot open "{name}" for reading (DOS error {202 if os.path.exists(path) else 205})')
+        data = open(path, "rb").read()
+        if off > len(data):
+            raise Err("seek past end of file")
+        return data[off:off + length]
     if code == 0x12:
         src = body.decode("latin-1")
         if "'TASKPRI" in src:
@@ -229,7 +239,8 @@ while True:
         head = exact(s, 12)
         body = exact(s, struct.unpack(">I", head[8:])[0])
         print(head[4], body[2:].decode("latin-1") if head[4] == 2 else
-              body.hex() if head[4] == 8 else body.decode("latin-1") if head[4] in (14, 18) else "", flush=True)
+              body.hex() if head[4] == 8 else body.decode("latin-1") if head[4] in (14, 18) else
+              "%d %d" % struct.unpack(">II", body[:8]) if head[4] == 20 else "", flush=True)
         try:
             status, reply = 0, handle(head[4], body)
         except Err as e:

@@ -68,6 +68,7 @@ final class Fleet: ObservableObject {
         status[m.id] = nil
         save()
         store.forgetToken(of: m.id)
+        LogBookmarks.shared.forget(m.id)
         storageProblem = storageProblem ?? store.problem
     }
     func machine(_ id: UUID?) -> Machine? { machines.first { $0.id == id } }

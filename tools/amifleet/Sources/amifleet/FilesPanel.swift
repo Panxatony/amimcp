@@ -158,6 +158,7 @@ struct FilesPanel: View {
     @Environment(\.language) private var t
     @StateObject private var model: FilesModel
     @State private var pathField: String
+    @ObservedObject private var logs = LogBookmarks.shared
 
     /// `width` nil fills the window.
     init(machine: Machine, width: CGFloat? = 260) {
@@ -172,6 +173,11 @@ struct FilesPanel: View {
             HStack {
                 Text(t("Files", "Dateien")).font(theme.font(11)).bold().foregroundColor(theme.sidebarText)
                 Spacer()
+                if !logs.of(machine.id).isEmpty {
+                    Menu("Logs") { ForEach(logs.of(machine.id), id: \.self) { p in Button(p) { follow(p) } } }
+                        .font(theme.font(11)).fixedSize()
+                        .help(t("Logs you marked with ☆", "Mit ☆ gemerkte Logs"))
+                }
                 Button(t("Volumes", "Laufwerke")) { model.go(to: "") }.themedButton()
                     .help(t("Show all volumes, the RAM Disk included", "Alle Laufwerke zeigen, auch die RAM Disk"))
             }
@@ -196,7 +202,8 @@ struct FilesPanel: View {
                                 onEdit: {
                                     openWindow(id: "edit", value: EditTarget(
                                         machine: machine.id, path: FilesModel.join(model.path, e.name)))
-                                })
+                                },
+                                onFollow: { follow(FilesModel.join(model.path, e.name)) })
                     }
                 }
             }
@@ -210,6 +217,10 @@ struct FilesPanel: View {
         .onChange(of: model.path) { pathField = $0 }
         .onAppear { model.load() }
     }
+
+    private func follow(_ path: String) {
+        openWindow(id: "follow", value: EditTarget(machine: machine.id, path: path))
+    }
 }
 
 private struct FileRow: View {
@@ -221,6 +232,7 @@ private struct FileRow: View {
     let provider: () -> NSItemProvider
     let onSave: () -> Void
     let onEdit: () -> Void
+    let onFollow: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -244,6 +256,11 @@ private struct FileRow: View {
         .ifFile(entry.isDir == false) { view in
             view.onTapGesture(count: 2) { if editable { onEdit() } }
                 .onDrag(provider)                           // drag a file to Finder
+                .contextMenu {
+                    Button(t("Read along", "Mitlesen")) { onFollow() }
+                    Button(t("Edit", "Bearbeiten")) { onEdit() }.disabled(!editable)
+                    Button(t("Save to the Mac…", "Auf dem Mac sichern…")) { onSave() }
+                }
         }
     }
 

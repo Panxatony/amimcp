@@ -33,7 +33,7 @@ In English and German.
   multi-megabyte, multi-second fetch on a real 68060; the header shows the fetch
   time so slowness is visible, not mysterious.
 - **Files** — browse the drives and edit text files such as `S:Startup-Sequence`,
-  with a backup copy and a check of what was written.
+  with a backup copy and a check of what was written; follow a log as it grows.
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.
 - **VNC** — a real, smooth remote desktop via an embedded RFB client (no macOS
@@ -121,6 +121,8 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   `UIACT settext`, `MENUS`.
 - `AmigaKit/SystemTools.swift` — tasks (`TASKLIST`/`TASKPRI` on the agent's ARexx port,
   asked piecemeal because its reply is capped at 1 KB) and `DEVICES`.
+- `AmigaKit/FileTail.swift` — follows a growing file with `GETRANGE`: a 65-byte probe
+  while it is idle, and a comparison with what was read before to notice a new file.
 - `AmigaKit/TextFiles.swift` — load and save text files: charset, line ends, backup,
   read-back check, protection bits. `TextEditorView.swift` is the window.
 - `AmigaKit/AmigaText.swift` — Latin-1 in both directions; the wire is not UTF-8.

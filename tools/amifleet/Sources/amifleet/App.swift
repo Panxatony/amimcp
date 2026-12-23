@@ -1,5 +1,6 @@
 // App.swift — amifleet entry point. Window kinds: the fleet board and,
-// per machine, report, shell, live screen, VNC, files, ARexx and tasks; an editor per file.
+// per machine, report, shell, live screen, VNC, files, ARexx and tasks; per file, an editor and a view that
+// follows it.
 
 import SwiftUI
 import AmigaKit
@@ -72,6 +73,15 @@ struct AmifleetApp: App {
             if let m = fleet.machine(id) { TasksView(machine: m).themedWindow() }
         }
         .defaultSize(width: 460, height: 560)
+
+        WindowGroup("Log", id: "follow", for: EditTarget.self) { $target in
+            if let target, let m = fleet.machine(target.machine) {
+                FollowView(machine: m, path: target.path)
+                    .environmentObject(fleet)
+                    .themedWindow()
+            }
+        }
+        .defaultSize(width: 680, height: 460)
 
         WindowGroup("Editor", id: "edit", for: EditTarget.self) { $target in
             if let target, let m = fleet.machine(target.machine) {

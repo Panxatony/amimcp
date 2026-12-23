@@ -105,6 +105,14 @@ buttons of their own. ⌘S saves. Before the first save the version you opened i
 copied to `NAME.amifleet` beside the file, and what was written is read back and
 compared. If someone changed the file meanwhile, amifleet asks before overwriting.
 
+To follow a log, right-click the file and choose **Read along** (agent 0.14+). The
+window shows the end of the file and adds new lines every two seconds; scroll up and
+it stays where you are. ☆ keeps the log in the **Logs** menu of the files window.
+AmigaOS has no system log of its own: logs come from programs such as Sashimi or
+SnoopDos, or from a command redirected with `>>`. While a program keeps its file
+locked, the log appears only once the program closes it. Files in `T:` and `RAM:`
+are gone after a restart.
+
 If a broken Startup-Sequence keeps the Amiga from booting: hold both mouse
 buttons at power-on, choose **Boot With No Startup-Sequence**, then type
 `Copy S:Startup-Sequence.amifleet S:Startup-Sequence`.
