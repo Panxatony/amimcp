@@ -24,15 +24,18 @@ In English and German.
 - **Shell** — runs AmigaDOS commands through `EXEC` and shows the return code and captured output.
 - **Live screen** ("Screen") — the machine's frontmost screen (or one behind it, view only), refreshed the way
   the protocol intends: poll the cheap `HASH` twice a second (no pixels move)
-  and pull a full `SHOT` only when the checksum changes. Mouse clicks and the
+  and pull pixels with `SHOT` only when the checksum changes: just the changed
+  rows where they can be found quicker than the whole screen is fetched. Where the
+  checksum of the whole screen is slow, it is asked for in strips, so that keys and
+  clicks get through in between. Mouse clicks and the
   keyboard are forwarded through `INPUT`, mapped from the fitted image back to
   real Amiga screen pixels: drags and right-button menus included, by deltas for
   SDL programs if **Game mouse** is on. **Inspect** drives gadgets, text fields and
   menus by name. Chunky pixels are shown unscaled — no smoothing.
-  Universal: works on any screen, even a Guru. A full 1080p RTG frame is a
+  Universal: works on any screen, even a Guru. A whole 1080p RTG frame is a
   multi-megabyte, multi-second fetch on a real 68060; the header shows the fetch
   time so slowness is visible, not mysterious.
-- **Files** — browse the drives and edit text files such as `S:Startup-Sequence`,
+- **Files** — browse the drives, copy files both ways and edit text files such as `S:Startup-Sequence`,
   with a backup copy and a check of what was written; follow a log as it grows.
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.

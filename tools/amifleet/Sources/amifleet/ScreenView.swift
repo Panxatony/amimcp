@@ -3,10 +3,11 @@
 // be watched, but not operated: input always goes to the front one.
 //
 // Refresh strategy is straight from the protocol's design notes: poll the
-// cheap HASH twice a second (no pixels move), and pull a full SHOT only when
-// the checksum changes. A 640x256 palette screen is a ~160 KB fetch; a 1080p
-// RTG screen is ~6 MB and takes seconds on a real 68060 — the header shows
-// the fetch time so slowness is visible instead of mysterious.
+// cheap HASH twice a second (no pixels move), and pull pixels only when the
+// checksum changes, just the changed rows where possible (see LiveScreen). A
+// whole 640x256 palette screen is a ~160 KB fetch; a 1080p RTG screen is ~6 MB
+// and takes seconds on a real 68060 — the header shows the fetch time so
+// slowness is visible instead of mysterious.
 
 import SwiftUI
 import CoreGraphics
@@ -32,14 +33,24 @@ final class ScreenSession: ObservableObject {
     private let input: InputQueue
     private var mouse = MouseDriver()
     private var loop: Task<Void, Never>?
-    private var lastHash: UInt32?
+    private let live: LiveScreen
+    /// Fetch the whole picture at the next look.
+    private var fresh = false
+    /// Something was just sent, so look without waiting.
+    private var acted = false
+    private var lastTyped = Date.distantPast
+    /// How often to look for what was typed.
+    private var echo = 0
+    private var typing: Bool { Date().timeIntervalSince(lastTyped) < 3 }
 
     init(client: AmigaClient) {
         self.client = client
+        live = LiveScreen(client: client)
         input = InputQueue(client: client)
         input.onSent = { [weak self] error in
             guard let self else { return }
-            if !self.mouse.holding { self.lastHash = nil }  // look again soon
+            self.acted = true
+            if self.typing { self.echo = 2 }
             if let error {
                 self.statusLine = Language.t("input failed: \(error.localizedDescription)",
                                               "Eingabe fehlgeschlagen: \(error.localizedDescription)")
@@ -57,41 +68,72 @@ final class ScreenSession: ObservableObject {
     func stop() { release(); loop?.cancel(); loop = nil }
 
     /// Force the next heartbeat to pull a fresh frame (after an inspector action).
-    func forceRefresh() { lastHash = nil }
+    func forceRefresh() { fresh = true }
 
     private func run() async {
         await refreshScreens()
-        await fetchFrame()
+        await look()
         var beat = 0
         while !Task.isCancelled {
             // Look more often while a menu is open or something is dragged.
-            try? await Task.sleep(nanoseconds: mouse.holding ? 150_000_000 : 500_000_000)
+            // ... or while somebody types, perhaps in a new place.
+            await rest(await live.midway ? 0.01 : mouse.holding || typing ? 0.15 : await live.pause)
             guard !paused, !Task.isCancelled else { continue }
-            beat += 1
-            if viewed != nil || beat % 10 == 0 { await refreshScreens() }
-            do {
-                let h = try await client.regionHash(screen: viewed?.index ?? 0)
-                if h != lastHash {
-                    lastHash = h
-                    await fetchFrame()
-                }
-            } catch {
-                statusLine = "offline: \(error.localizedDescription)"
+            if echo > 0, !fresh {
+                echo = await glance() ? 0 : echo - 1
+                if acted { continue }                       // more was typed: show that first
+            }
+            if await !live.midway {
+                beat += 1
+                if viewed != nil || beat % 5 == 0 { await refreshScreens() }
+            }
+            // The first piece of a change is shown at once, the rest follows.
+            for _ in 0..<3 where !Task.isCancelled {
+                guard await look() else { break }
             }
         }
     }
 
-    private func fetchFrame() async {
+    private func rest(_ seconds: Double) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, !Task.isCancelled {
+            if acted, !mouse.holding { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        acted = false
+    }
+
+    /// True if what was typed has shown up.
+    private func glance() async -> Bool {
+        let shown = viewed
+        try? await Task.sleep(nanoseconds: 60_000_000)      // give the program time to draw
+        guard let u = try? await live.glance(at: shown?.index ?? 0) else { return false }
+        if shown == viewed { show(u) }
+        return true
+    }
+
+    /// True if there is more to fetch right away.
+    @discardableResult private func look() async -> Bool {
+        let shown = viewed
         do {
-            let t0 = Date()
-            let shot = try await client.screenshot(screen: viewed?.index ?? 0)
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            screenSize = CGSize(width: shot.width, height: shot.height)
-            image = Self.makeImage(shot)
-            statusLine = Language.t("\(shot.width)×\(shot.height) — frame in \(ms) ms", "\(shot.width)×\(shot.height), Bild in \(ms) ms")
+            if fresh { fresh = false; await live.reset() }
+            guard let u = try await live.look(at: shown?.index ?? 0, typing: typing) else { return false }
+            guard shown == viewed else { return true }          // another one was picked meanwhile
+            show(u)
+            return u.more
         } catch {
             statusLine = Language.t("capture failed: \(error.localizedDescription)", "Aufnahme fehlgeschlagen: \(error.localizedDescription)")
+            return false
         }
+    }
+
+    private func show(_ u: LiveScreen.Update) {
+        let (w, h, ms) = (u.image.width, u.image.height, Int(u.seconds * 1000))
+        screenSize = CGSize(width: w, height: h)
+        image = Self.makeImage(u.image)
+        statusLine = "\(w)×\(h)" + (u.rows == h
+            ? Language.t(" — frame in \(ms) ms", ", Bild in \(ms) ms")
+            : Language.t(" — \(u.rows) rows in \(ms) ms", ", \(u.rows) Zeilen in \(ms) ms"))
     }
 
     private static func makeImage(_ shot: AmigaScreenshot) -> CGImage? {
@@ -112,15 +154,17 @@ final class ScreenSession: ObservableObject {
     func show(_ screen: AmigaScreenInfo?) {
         release()
         viewed = screen
-        lastHash = nil
+        fresh = true
     }
 
     private func refreshScreens() async {
         guard let list = try? await client.screens() else { return }
+        // The strips of a screen don't tell that another one is taller.
+        if viewed == nil, let a = screens.first, let b = list.first, (a.width, a.height) != (b.width, b.height) { fresh = true }
         if screens != list { screens = list }
         if let v = viewed {
             let now = v.find(in: list)                      // nil: it has closed
-            if now != v { viewed = now; lastHash = nil }
+            if now != v { viewed = now; fresh = true }
         }
     }
 
@@ -158,11 +202,13 @@ final class ScreenSession: ObservableObject {
 
     func type(_ text: String) {
         guard !viewOnly else { return }
+        lastTyped = Date()
         input.type(text)
     }
 
     func pressKey(named name: String) {
         guard !viewOnly, let code = amigaRawkeys[name] else { return }
+        lastTyped = Date()
         input.send([.key(code, true), .key(code, false)])
     }
 }

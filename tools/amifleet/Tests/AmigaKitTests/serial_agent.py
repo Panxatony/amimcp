@@ -187,6 +187,16 @@ def handle(code, body):
         return "".join(f"F\t0\t----rwed\t01-Jan-99 00:00:00\t{n}\n" for n in files).encode()
     if code == 0x06:
         return b"agent=amiagent 0.17.1\ncpu=68060\nchipram_free=1303552\nfastram_free=256901120\nkickstart=47.13\nvolumes=Work,RAM Disk\n"
+    if code in (0x07, 0x0C) and os.path.exists(os.path.join(root, "screen")):
+        px = open(os.path.join(root, "screen"), "rb").read()        # 64 wide, 4 greys
+        y, h = struct.unpack(">2xH2xH", body[:8]) if body else (0, 0)
+        px = px[y * 64:(y + h) * 64 if h else None]
+        if code == 0x07:
+            return struct.pack(">BBHHH", 1, 0, 64, len(px) // 64, 4) + bytes(c * 80 for c in range(4) for _ in "rgb") + px
+        fnv = 2166136261
+        for b in px:
+            fnv = (fnv ^ b) * 16777619 & 0xFFFFFFFF
+        return struct.pack(">I", fnv)
     if code == 0x07:                        # one 4x1 HAM6 line, or EHB on screen 1
         ehb = len(body) >= 9 and body[8] == 1
         pal = [(0, 0, 0), (0x10, 0x20, 0x30)] + [(0, 0, 0)] * 62

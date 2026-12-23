@@ -106,6 +106,10 @@ file (up to 1 MB) in the editor; the startup scripts are in `S:`. ⌘S saves. Be
 copied to `NAME.amifleet` beside the file, and what was written is read back and
 compared. If someone changed the file meanwhile, amifleet asks before overwriting.
 
+To copy files to the Amiga, open the drawer they should go to and click **Upload…**, or
+drag them there from the Finder. amifleet asks before it replaces a file. Folders
+cannot be uploaded. ⤓ saves a file to the Mac, or drag it to the Finder.
+
 To follow a log, right-click the file and choose **Read along** (agent 0.14+). The
 window shows the end of the file and adds new lines every two seconds; scroll up and
 it stays where you are. ☆ keeps the log in the **Logs** menu of the files window.
@@ -192,10 +196,11 @@ Amiga.
 bar picks another one, say to see the Workbench behind a crashed program. Screens
 further back are view only, because the Amiga takes input on the front one. amifleet is
 frugal about it: twice a second it asks the agent only whether the screen has
-*changed* (a cheap checksum, no pixels), and pulls a full frame only when it
-has. The header shows each frame's size and how long it took to fetch — a small
-palette screen is instant; a full 1920×1080 truecolour RTG desktop is several
-megabytes and takes a few seconds on a real 68060, which is normal.
+*changed* (a cheap checksum, no pixels), and pulls only the changed rows where it
+can: a line being typed, a clock, a menu. The header shows how many rows came, or
+that it was the whole frame, and how long it took. A small palette screen is instant;
+a whole 1920×1080 truecolour RTG desktop is several megabytes and takes a few seconds
+on a real 68060, which is normal.
 
 - **Click** anywhere to click there on the Amiga (left/right/middle mouse).
 - **Drag** windows, icons and scrollbars as usual.
@@ -253,7 +258,7 @@ Network** permission — allow it, or the app can't see your Amigas.
 | "TLS certificate changed" or "TLS failed, not going unencrypted" | The agent was reinstalled or lost its TLS — right-click → **Forget certificate…**. If you changed nothing on the Amiga, find out why first. |
 | Orange bar "Tokens: Keychain: …" | macOS refused access to the saved tokens. Unlock the keychain or allow access, then restart amifleet. |
 | **Scan** finds nothing | Your Mac's firewall may block it, or the Amigas are on a different subnet than the Mac — use **Add a machine…** with the exact IP. |
-| Live screen is slow / multi-second frames | Expected for a large RTG desktop over a ~1 MB/s link. Use **Pause** when you don't need updates; a smaller screen mode captures far faster. |
+| Live screen is slow / multi-second frames | Expected for a large RTG desktop over a ~1 MB/s link when much of the screen changes. Use **Pause** when you don't need updates; a smaller screen mode captures far faster. |
 | Live screen says "capture failed" | The agent is older than 0.5.0, or the screen mode can't be captured (needs OS 3.0+; colour needs `cybergraphics.library`). |
 | Clicks in a game do nothing | That program tracks the mouse directly and can't be driven remotely (see §7). |
 

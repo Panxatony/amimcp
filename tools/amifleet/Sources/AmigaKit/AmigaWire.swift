@@ -24,7 +24,7 @@ public enum AmigaWireError: LocalizedError {
     }
 }
 
-public struct AmigaScreenshot {
+public struct AmigaScreenshot: Sendable {
     public let width: Int
     public let height: Int
     /// RGBA8888, width*height*4 — palette already applied.
@@ -393,14 +393,16 @@ extension AmigaClient {
         return out
     }
 
-    /// Payload for a whole screen by index; empty (the front one) also suits
-    /// agents that know no index.
-    private static func whole(_ screen: Int) -> Data {
-        screen == 0 ? Data() : Data([0, 0, 0, 0, 0, 0, 0, 0, UInt8(clamping: screen)])
+    /// Payload for a screen by index, or full-width rows of it; empty (the whole
+    /// front one) also suits agents that know no index.
+    private static func region(_ screen: Int, _ rows: Range<Int>?) -> Data {
+        guard screen != 0 || rows != nil else { return Data() }
+        let y = rows?.lowerBound ?? 0, h = rows?.count ?? 0
+        return Data([0, 0, UInt8(y >> 8), UInt8(y & 0xFF), 0, 0, UInt8(h >> 8), UInt8(h & 0xFF), UInt8(clamping: screen)])
     }
 
-    public func regionHash(screen: Int = 0) async throws -> UInt32 {
-        let body = try await detached { try request(Self.cmdHash, Self.whole(screen)) }
+    public func regionHash(screen: Int = 0, rows: Range<Int>? = nil) async throws -> UInt32 {
+        let body = try await detached { try request(Self.cmdHash, Self.region(screen, rows)) }
         guard body.count >= 4 else { throw AmigaWireError.unreachable("short HASH reply") }
         return body.prefix(4).withUnsafeBytes { UInt32(bigEndian: $0.load(as: UInt32.self)) }
     }
@@ -570,42 +572,11 @@ extension AmigaClient {
     }
 
     public func screenshot(screen: Int = 0, timeout: TimeInterval = 60) async throws -> AmigaScreenshot {
-        let body = try await detached { try request(Self.cmdShot, Self.whole(screen), timeout: timeout) }
-        guard body.count >= 8 else { throw AmigaWireError.unreachable("short SHOT reply") }
-        let fmt = body[0]
-        let width = Int(body[2]) << 8 | Int(body[3])
-        let height = Int(body[4]) << 8 | Int(body[5])
-        let ncolors = Int(body[6]) << 8 | Int(body[7])
-        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        try await rawShot(screen: screen, timeout: timeout).decoded()
+    }
 
-        if fmt == 1 {                                    // palette + chunky
-            let palOff = 8
-            let pixOff = palOff + ncolors * 3
-            guard body.count >= pixOff + width * height else {
-                throw AmigaWireError.unreachable("truncated chunky SHOT")
-            }
-            let palette = (0..<ncolors).map { [UInt8](body[(palOff + $0 * 3)..<(palOff + $0 * 3 + 3)]) }
-            rgba = body.withUnsafeBytes { raw in
-                AmigaPixels.rgba(UnsafeBufferPointer(rebasing: raw.bindMemory(to: UInt8.self)[pixOff..<(pixOff + width * height)]),
-                                 palette: palette, width: width, flags: body[1])
-            }
-        } else if fmt == 2 {                             // packed RGB24
-            let pixOff = 8
-            guard body.count >= pixOff + width * height * 3 else {
-                throw AmigaWireError.unreachable("truncated RGB24 SHOT")
-            }
-            body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-                let p = raw.bindMemory(to: UInt8.self)
-                for i in 0..<(width * height) {
-                    rgba[i * 4 + 0] = p[pixOff + i * 3]
-                    rgba[i * 4 + 1] = p[pixOff + i * 3 + 1]
-                    rgba[i * 4 + 2] = p[pixOff + i * 3 + 2]
-                }
-            }
-        } else {
-            throw AmigaWireError.unreachable("unknown SHOT format \(fmt)")
-        }
-        return AmigaScreenshot(width: width, height: height, rgba: rgba)
+    public func rawShot(screen: Int = 0, rows: Range<Int>? = nil, timeout: TimeInterval = 60) async throws -> RawShot {
+        try RawShot(reply: try await detached { try request(Self.cmdShot, Self.region(screen, rows), timeout: timeout) })
     }
 
     // ---- input injection -------------------------------------------------

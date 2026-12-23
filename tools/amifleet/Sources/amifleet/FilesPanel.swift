@@ -1,8 +1,8 @@
 // FilesPanel.swift — the Amiga's files, in a window of their own and beside the
-// VNC screen, where they are the Amiga → Mac half of the file transfer.
+// VNC screen.
 // Browse the Amiga's drives (LIST), then drag a file straight to the Finder or
-// hit Save — the bytes come down over the agent's GET on demand. Text files
-// open in the editor.
+// hit Save — the bytes come down over the agent's GET on demand. Files dropped
+// here from the Finder go into the open drawer. Text files open in the editor.
 
 import SwiftUI
 import AppKit
@@ -16,6 +16,7 @@ final class FilesModel: ObservableObject {
     @Published var entries: [AmigaDirEntry] = []
     @Published var status = ""
     @Published var loading = false
+    @Published private(set) var uploading = false
     /// Where `entries` are from: while a drawer loads, `path` is ahead of them.
     private(set) var base = ""
     private var opened = Date.distantPast
@@ -27,7 +28,8 @@ final class FilesModel: ObservableObject {
         self.path = start
     }
 
-    func load() {
+    /// `note` takes the place of the item count, to keep a result readable.
+    func load(note: String? = nil) {
         let path = self.path
         let shown = path.isEmpty ? Language.t("volumes", "Laufwerke") : path
         loading = true; status = Language.t("reading \(shown)…", "lese \(shown)…")
@@ -36,7 +38,7 @@ final class FilesModel: ObservableObject {
                 let list = path.isEmpty ? try await client.volumes() : try await client.listDir(path)
                 guard path == self.path else { return }         // moved on meanwhile
                 entries = list; base = path
-                status = Language.t("\(list.count) items", "\(list.count) Objekte")
+                status = note ?? Language.t("\(list.count) items", "\(list.count) Objekte")
             } catch {
                 guard path == self.path else { return }
                 entries = []; base = path
@@ -113,6 +115,89 @@ final class FilesModel: ObservableObject {
         }
     }
 
+    /// Files can go into the drawer shown, but not among the volumes.
+    var canUpload: Bool { !uploading && !loading && !path.isEmpty }
+
+    func chooseUpload() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.prompt = Language.t("Upload", "Hochladen")
+        panel.message = Language.t("Upload to \(path)", "Hochladen nach \(path)")
+        guard panel.runModal() == .OK else { return }
+        upload(panel.urls)
+    }
+
+    /// Send files into the drawer shown now, even if the user moves on meanwhile.
+    func upload(_ urls: [URL]) {
+        guard canUpload, !urls.isEmpty else { return }
+        let dest = path
+        uploading = true
+        Task {
+            defer { uploading = false }
+            var problems: [String] = [], done: [String] = []
+            do {
+                // Asked afresh: the list on screen can be old.
+                let plan = UploadPlan(urls, into: try await client.listDir(dest))
+                problems = plan.problems
+                guard let items = plan.replacing.isEmpty ? plan.items : Self.askReplace(plan, dest) else {
+                    status = Language.t("nothing uploaded", "nichts hochgeladen")
+                    return
+                }
+                for (i, item) in items.enumerated() {
+                    let tag = items.count > 1 ? "[\(i + 1)/\(items.count)] " : ""
+                    let line = Language.t("uploading \(tag)\(item.name)…", "lade \(tag)\(item.name) hoch…")
+                    status = line
+                    do {
+                        let data = try Data(contentsOf: item.source)
+                        try await client.sendFile(Self.join(dest, item.name), data) { f in
+                            Task { @MainActor in if self.uploading, f < 1 { self.status = line + " \(Int(f * 100))%" } }
+                        }
+                        done.append(item.name)
+                    } catch {
+                        problems.append("\(item.name): \(error.localizedDescription)")
+                    }
+                }
+            } catch {
+                problems.append(Language.t("can’t read \(dest): \(error.localizedDescription)",
+                                           "\(dest) nicht lesbar: \(error.localizedDescription)"))
+            }
+            let result = done.count == 1 ? Language.t("uploaded \(done[0]) to \(dest)", "\(done[0]) nach \(dest) hochgeladen")
+                : Language.t("uploaded \(done.count) files to \(dest)", "\(done.count) Dateien nach \(dest) hochgeladen")
+            if path == dest { load(note: result) } else { status = result }
+            if !problems.isEmpty { Self.report(problems) }
+        }
+    }
+
+    /// The items to send, or nil to send none.
+    private static func askReplace(_ plan: UploadPlan, _ dest: String) -> [UploadPlan.Item]? {
+        let old = plan.replacing, fresh = plan.items.filter { $0.replaces == nil }
+        let alert = NSAlert()
+        alert.messageText = old.count == 1
+            ? Language.t("Replace \(old[0].replaces ?? "") in \(dest)?", "\(old[0].replaces ?? "") in \(dest) ersetzen?")
+            : Language.t("Replace \(old.count) files in \(dest)?", "\(old.count) Dateien in \(dest) ersetzen?")
+        alert.informativeText = Language.t("The old contents are lost.", "Der alte Inhalt geht verloren.")
+            + (old.count > 1 ? "\n\n" + lines(old.map { $0.replaces ?? $0.name }) : "")
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        alert.addButton(withTitle: Language.t("Replace", "Ersetzen"))
+        if !fresh.isEmpty { alert.addButton(withTitle: Language.t("Only new files", "Nur neue Dateien")) }
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return plan.items
+        case .alertThirdButtonReturn: return fresh
+        default: return nil
+        }
+    }
+
+    private static func report(_ problems: [String]) {
+        let alert = NSAlert()
+        alert.messageText = Language.t("Not everything was uploaded", "Nicht alles wurde hochgeladen")
+        alert.informativeText = lines(problems)
+        alert.runModal()
+    }
+
+    private static func lines(_ all: [String]) -> String {
+        (all.prefix(8) + (all.count > 8 ? ["…"] : [])).joined(separator: "\n")
+    }
+
     // AmigaDOS path helpers: "SYS:" + "Tools" → "SYS:Tools"; nested → "…/name".
     static func join(_ base: String, _ name: String) -> String {
         base.hasSuffix(":") || base.hasSuffix("/") ? base + name : "\(base)/\(name)"
@@ -151,6 +236,7 @@ struct FilesPanel: View {
     @Environment(\.language) private var t
     @StateObject private var model: FilesModel
     @State private var pathField: String
+    @State private var dropping = false
     @ObservedObject private var logs = LogBookmarks.shared
 
     /// `width` nil fills the window.
@@ -180,6 +266,9 @@ struct FilesPanel: View {
                     .themedField()
                     .onSubmit { model.go(to: pathField); pathField = model.path }
                     .help(t("Type a path such as RAM: and press Return", "Pfad wie RAM: eingeben und Return drücken"))
+                Button(width == nil ? t("Upload…", "Hochladen…") : "⤒") { model.chooseUpload() }.disabled(!model.canUpload).themedButton()
+                    .help(t("Copy files from the Mac into this drawer, or drag them here from the Finder",
+                            "Dateien vom Mac in diesen Ordner kopieren, oder aus dem Finder hierher ziehen"))
                 Button("↑") { model.up() }.disabled(model.path.isEmpty).themedButton()
                 Button("⟳") { model.load() }.themedButton()
             }
@@ -201,14 +290,32 @@ struct FilesPanel: View {
                 }
             }
             .background(theme.section)
+            .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 2).opacity(dropping && model.canUpload ? 1 : 0)
+                .allowsHitTesting(false))
 
             Text(model.status).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.7)).lineLimit(1)
+                .help(model.status)
         }
         .padding(8)
         .frame(width: width)
         .background(theme.sidebar)
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            guard model.canUpload else { return false }
+            Task { @MainActor in
+                var urls: [URL] = []
+                for p in providers { if let u = await Self.fileURL(p) { urls.append(u) } }
+                model.upload(urls)
+            }
+            return true
+        }
         .onChange(of: model.path) { pathField = $0 }
         .onAppear { model.load() }
+    }
+
+    private static func fileURL(_ provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { done in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url) }
+        }
     }
 
     private func follow(_ path: String) {
