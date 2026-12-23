@@ -123,30 +123,17 @@ final class FilesModel: ObservableObject {
     }
 }
 
-/// The files window: the browser, and the two scripts everyone edits.
+/// The files window.
 struct FilesView: View {
     @Environment(\.theme) private var theme
     @Environment(\.language) private var t
-    @Environment(\.openWindow) private var openWindow
     let machine: Machine
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(t("Edit:", "Bearbeiten:")).font(theme.font(12)).bold().titleText()
-                ForEach(["Startup-Sequence", "User-Startup"], id: \.self) { name in
-                    Button(name) { openWindow(id: "edit", value: EditTarget(machine: machine.id, path: "S:" + name)) }
-                        .themedButton()
-                }
-                Spacer()
-            }
-            .padding(8)
-            .titleBar()
-            FilesPanel(machine: machine, width: nil)
-        }
-        .frame(minWidth: 360, minHeight: 240)
-        .background(theme.background)
-        .navigationTitle("\(machine.name) — \(t("Files", "Dateien"))")
+        FilesPanel(machine: machine, width: nil)
+            .frame(minWidth: 360, minHeight: 240)
+            .background(theme.background)
+            .navigationTitle("\(machine.name) — \(t("Files", "Dateien"))")
     }
 }
 

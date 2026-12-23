@@ -100,8 +100,7 @@ in the toolbar re-polls everything now.
 
 **Files** on a tile browses the Amiga's drives; **Volumes** lists them all, the RAM
 Disk included, or type a path such as `RAM:` and press Return. ✎ or a double-click opens a text
-file (up to 1 MB) in the editor; **Startup-Sequence** and **User-Startup** have
-buttons of their own. ⌘S saves. Before the first save the version you opened is
+file (up to 1 MB) in the editor; the startup scripts are in `S:`. ⌘S saves. Before the first save the version you opened is
 copied to `NAME.amifleet` beside the file, and what was written is read back and
 compared. If someone changed the file meanwhile, amifleet asks before overwriting.
 
