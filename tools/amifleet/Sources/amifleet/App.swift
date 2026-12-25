@@ -80,6 +80,24 @@ struct AmifleetApp: App {
         }
         .defaultSize(width: 600, height: 480)
 
+        WindowGroup("Backup", id: "backup", for: UUID.self) { $id in
+            if let m = fleet.machine(id) {
+                BackupView(machine: m)
+                    .environmentObject(fleet)
+                    .themedWindow()
+            }
+        }
+        .defaultSize(width: 760, height: 520)
+
+        WindowGroup("Crash", id: "crash", for: UUID.self) { $id in
+            if let m = fleet.machine(id) {
+                CrashView(machine: m)
+                    .environmentObject(fleet)
+                    .themedWindow()
+            }
+        }
+        .defaultSize(width: 620, height: 420)
+
         WindowGroup("Boot", id: "boot", for: UUID.self) { $id in
             if let m = fleet.machine(id) {
                 BootView(machine: m)

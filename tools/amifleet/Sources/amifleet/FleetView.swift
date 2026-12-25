@@ -57,6 +57,8 @@ struct FleetView: View {
                                     Divider()
                                     Button(t("Report", "Bericht")) { openWindow(id: "detail", value: m.id) }
                                     Button(t("Boot sequence", "Boot-Ablauf")) { openWindow(id: "boot", value: m.id) }
+                                    Button(t("Last crash", "Letzter Absturz")) { openWindow(id: "crash", value: m.id) }
+                                    Button(t("Backup", "Sicherung")) { openWindow(id: "backup", value: m.id) }
                                     Button(t("Packages", "Pakete")) { openWindow(id: "packages", value: m.id) }
                                     Button("VNC") { openWindow(id: "vnc", value: m.id) }
                                     Button("ARexx") { openWindow(id: "arexx", value: m.id) }
@@ -230,6 +232,14 @@ struct MachineTile: View {
                             .help(t("Shell, screen and files are refused until then.",
                                     "Shell, Bildschirm und Dateien sind bis dahin gesperrt."))
                     }
+                    if status.crashUnseen, let last = status.last {
+                        Button { openWindow(id: "crash", value: machine.id) } label: {
+                            Text(crashText(last)).font(theme.font(10)).foregroundColor(theme.error)
+                                .underline().lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                        .help(t("Show what is known about it", "Zeigen, was darüber bekannt ist"))
+                    }
                     if !status.online, let err = status.lastError {
                         Text(err).font(theme.font(10)).foregroundColor(theme.error)
                             .lineLimit(2)
@@ -257,6 +267,15 @@ struct MachineTile: View {
         }
         .background(theme.card)
         .bevel()
+    }
+
+    private func crashText(_ last: AmigaLast) -> String {
+        let alert = last.alert.map { String(format: "%08X", $0) }
+        if last.crashed {
+            return alert.map { t("Crashed, last alert \($0)", "Abgestürzt, letzter Alert \($0)") }
+                ?? t("Went down without an alert", "Ohne Alert ausgefallen")
+        }
+        return t("Alert \(alert ?? "")", "Alert \(alert ?? "")")
     }
 
     private func leaseText(_ l: LeaseStatus) -> String {

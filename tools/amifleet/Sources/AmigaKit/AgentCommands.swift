@@ -23,6 +23,7 @@ public struct AgentVersion: Comparable, Sendable {
     public static let reboot = AgentVersion(0, 15)
     public static let leases = AgentVersion(0, 17)
     public static let load = AgentVersion(0, 18)
+    public static let last = AgentVersion(0, 19)
 }
 
 /// Who has reserved the machine, and whether it is paused at the keyboard.
@@ -78,6 +79,7 @@ extension AmigaClient {
     static let cmdPutRange: UInt8 = 0x19
     static let cmdLeases: UInt8 = 0x1D
     static let cmdLoad: UInt8 = 0x1E
+    static let cmdLast: UInt8 = 0x1F
 
     private func send(_ code: UInt8, _ payload: Data = Data(),
                       timeout: TimeInterval = 10) async throws -> Data {
@@ -167,6 +169,11 @@ extension AmigaClient {
 
     public func load() async throws -> AmigaLoad {
         AmigaLoad.parse(AmigaText.decode(try await send(Self.cmdLoad)))
+    }
+
+    /// The last alert, and what the agent wrote down before a crash.
+    public func last() async throws -> AmigaLast {
+        AmigaLast.parse(AmigaText.decode(try await send(Self.cmdLast)))
     }
 
     // ---- delete ----------------------------------------------------------

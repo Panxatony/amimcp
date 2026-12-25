@@ -20,6 +20,10 @@ struct MachineStatus {
     /// Nil if the agent can't say.
     var load: AmigaLoad?
     var loads = LoadHistory()
+    /// The last alert and the states before a crash; nil if the agent can't say.
+    var last: AmigaLast?
+    /// There is a crash or an alert nobody has looked at yet.
+    var crashUnseen = false
     /// Seconds since the Amiga started; INFO has it too, without measuring.
     var uptime: Int? { load?.uptime ?? info["uptime"].flatMap(Int.init) }
 
@@ -96,6 +100,8 @@ final class Fleet: ObservableObject {
         machines.removeAll { $0.id == m.id }
         status[m.id] = nil
         loads[m.id] = nil
+        lasts[m.id] = nil; lastTries[m.id] = nil
+        UserDefaults.standard.removeObject(forKey: Self.seenKey(m.id))
         save()
         store.forgetToken(of: m.id)
         VNCLauncher.forget(m.id)
@@ -152,12 +158,58 @@ final class Fleet: ObservableObject {
                     merged.lastSeen = old.lastSeen
                 }
                 merged.memory = memory[id]
+                // Up for a shorter time than before: it has started again.
+                if st.online, let was = status[id]?.uptime, let up = merged.uptime, up + 30 < was {
+                    lasts[id] = nil; lastTries[id] = nil
+                }
+                merged.last = lasts[id]
+                merged.crashUnseen = unseen(id, lasts[id])
                 if !Self.asksLoad { merged.load = nil; loads[id] = nil }
                 if let load = merged.load { loads[id, default: LoadHistory()].add(load) } else if !st.online { loads[id] = nil }
                 merged.loads = loads[id] ?? LoadHistory()
                 status[id] = merged
                 learnMemory(id, merged)
+                learnLast(id, merged)
             }
+        }
+    }
+
+    // ---- after a crash ---------------------------------------------------
+
+    private var lasts: [UUID: AmigaLast] = [:]
+    private var lastTries: [UUID: Int] = [:]
+
+    nonisolated static func seenKey(_ id: UUID) -> String { "amifleet.crashSeen.\(id.uuidString)" }
+
+    private func unseen(_ id: UUID, _ last: AmigaLast?) -> Bool {
+        guard let mark = last?.mark else { return false }
+        return UserDefaults.standard.string(forKey: Self.seenKey(id)) != mark
+    }
+
+    /// The user has looked at it: no more hint until something new happens.
+    func markCrashSeen(_ id: UUID) {
+        guard let mark = lasts[id]?.mark else { return }
+        UserDefaults.standard.set(mark, forKey: Self.seenKey(id))
+        status[id]?.crashUnseen = false
+    }
+
+    /// Ask again, say after the window was opened.
+    func refreshLast(_ id: UUID) {
+        lasts[id] = nil; lastTries[id] = nil
+        if let st = status[id] { learnLast(id, st) }
+    }
+
+    /// What LAST says changes only when the Amiga or the agent starts again:
+    /// ask once per start.
+    private func learnLast(_ id: UUID, _ st: MachineStatus) {
+        guard st.online, st.supports(.last), lasts[id] == nil, lastTries[id, default: 0] < 3,
+              let m = machine(id) else { return }
+        lastTries[id, default: 0] += 1
+        Task {
+            guard let found = try? await m.client.last() else { return }
+            lasts[id] = found
+            status[id]?.last = found
+            status[id]?.crashUnseen = unseen(id, found)
         }
     }
 

@@ -342,8 +342,8 @@ private struct UploadHint: View {
 
     var body: some View {
         if lane.uploading {
-            Text(t("Upload running: picture and typing follow in steps, nothing is lost",
-                   "Upload läuft: Bild und Eingaben folgen in Schüben, es geht nichts verloren"))
+            Text(t("Files are being transferred: picture and typing follow in steps, nothing is lost",
+                   "Dateien werden übertragen: Bild und Eingaben folgen in Schüben, es geht nichts verloren"))
                 .font(theme.font(11)).foregroundColor(.white)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(theme.toast).padding(8)

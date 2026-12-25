@@ -45,6 +45,11 @@ In English and German.
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.
 - **Boot sequence** — the startup files as a tree, in the order they run.
+- **Backup** — drawers such as `S:`, `DEVS:` and `ENVARC:` copied to the Mac, one dated state per run;
+  only what changed is fetched again, and each state shows what is new, changed or gone. Single
+  files can be put back.
+- **Last crash** — the alert the Amiga kept over its reset, in words, and how memory and
+  tasks stood in the minutes before, if the agent was told to write that down (agent 0.19).
 - **Packages** — what amipkg has installed, with files and available updates.
 - **VNC** — a real, smooth remote desktop via an embedded RFB client (no macOS
   Screen Sharing, which can't complete a session with AmiVNC's 2001-era RFB).

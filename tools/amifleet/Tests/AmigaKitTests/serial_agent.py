@@ -267,6 +267,11 @@ def handle(code, body):
     if mode == "new":
         if code == 0x1E:
             return b"uptime=93784\nload=37\n"
+        if code == 0x1F:
+            return (b"alert=8100000F\nalert_task=0021A3C8\nnow=1546000000\nboot=1545999000\n"
+                    b"state=Work:amiagent.state\nevery=60\n"
+                    b"prev=t=1545990000 boot=1545900000 chip=1800000 fast=60000000 largest=40000000 tasks=31 cmd=INFO\n"
+                    b"prev=t=1545990060 boot=1545900000 chip=1700000 fast=900000 largest=300000 tasks=33 cmd=PUTRANGE\n")
         if code == 0x17:
             if not job:
                 raise Err("no command is running")

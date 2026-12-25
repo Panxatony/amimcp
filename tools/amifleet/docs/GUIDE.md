@@ -101,7 +101,7 @@ it can't be reached — `Host is down`, `connect timeout`, and so on — so you 
 tell "switched off" from "wrong token" at a glance.
 
 Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
-**Tasks**. Right-click the tile for **Report**, **Boot sequence**, **Packages**,
+**Tasks**. Right-click the tile for **Report**, **Boot sequence**, **Last crash**, **Backup**, **Packages**,
 **VNC** and **ARexx**. **Refresh**
 in the toolbar re-polls everything now.
 
@@ -218,6 +218,55 @@ Amiga.
 
 ---
 
+### Backup
+
+**Backup** (right-click the tile) copies drawers of the Amiga to the Mac. Name them in
+**Drawers**, separated by commas: volumes, assigns or drawers such as `S:, DEVS:,
+ENVARC:, Work:Projects`. Everything below them is included; links are not followed.
+**Back up now** starts a run, **Cancel** stops it and keeps nothing of it.
+
+Every run is a state of its own, a folder named by date and time inside
+`Documents/amifleet Backups/<name of the Amiga>` (**Choose…** picks another place). In
+it the files lie as they were, with the volume as the first folder, next to a
+`manifest.json` that holds what the Mac cannot: the Amiga's date and protection bits
+of every file. A file that has not changed since the run before is not fetched again
+but linked, so every state is complete and still costs only what changed. You can
+open, copy or delete a state in the Finder like any folder.
+
+Pick a state on the left to see what changed against the one before: **Changed**,
+**New**, **Gone**, and what could not be read, say a file a program had open.
+**Restore…** puts a single file back on the Amiga after asking, with its protection
+bits; a deleted file is taken from the state before. The file's date becomes the
+moment of restoring, and file comments are not backed up, because the agent does not
+report them. amifleet never deletes a backup by itself: right-click a state for
+**Move to Trash…**.
+
+While a backup runs, a live view of the same Amiga gets its turn between the files.
+Renaming the Amiga in amifleet starts a new folder; move the old one if you want the
+states to stay together.
+
+### After a crash
+
+**Last crash** (right-click the tile; needs amiagent 0.19) shows what can still be told
+once the Amiga is back:
+
+- **The alert.** The Amiga keeps the number of its last alert, the "Guru", over the
+  reset that follows it, until it is switched off. amifleet shows the number, the task
+  it names, and what the number says in words. A machine that just stood still or lost
+  power leaves no alert.
+- **The minutes before.** Started with `STATE=<file>`, the agent writes down free
+  memory, the largest free block, the number of tasks and its last request once a
+  minute (`STATEEVERY=<seconds>` changes that). After a crash the last eight of these
+  lines are shown, so you can see whether memory ran out or which request came last.
+
+The state file is off unless you ask for it: it is a write to that disk every minute,
+and a crash in the middle of one leaves the disk to be validated. Put it on a hard disk
+partition you can spare that for; `RAM:` is no use, it does not survive.
+
+When there is a crash or an alert you have not looked at, the tile says so in red;
+click it. Opening the window marks it as seen. **Copy as text** puts the report on the
+clipboard, in English, for a bug report.
+
 ## 7. Live screen
 
 ![A live 1080p RTG desktop over the network](live-screen.png)
@@ -232,7 +281,7 @@ that it was the whole frame, and how long it took. A small palette screen is ins
 a whole 1920×1080 truecolour RTG desktop is several megabytes and takes a few seconds
 on a real 68060, which is normal.
 
-While a file is uploaded to the same Amiga, the agent is busy with it: it serves one
+While a file is uploaded to the same Amiga, or a backup of it runs, the agent is busy with it: it serves one
 request at a time. The view then says so at the bottom. Picture and typing follow in
 steps, between two pieces of the upload, and nothing you type is lost. The upload
 sends smaller pieces for as long as a live view of that Amiga is open, so it takes a
@@ -295,7 +344,7 @@ Network** permission — allow it, or the app can't see your Amigas.
 | Orange bar "Tokens: Keychain: …" | macOS refused access to the saved tokens. Unlock the keychain or allow access, then restart amifleet. |
 | **Scan** finds nothing | Your Mac's firewall may block it, or the Amigas are on a different subnet than the Mac — use **Add a machine…** with the exact IP. |
 | Live screen is slow / multi-second frames | Expected for a large RTG desktop over a ~1 MB/s link when much of the screen changes. Use **Pause** when you don't need updates; a smaller screen mode captures far faster. |
-| Live screen stands still, "Upload running" at the bottom | A file is going to that Amiga. Keys and picture come through between its pieces; wait for the upload, nothing is lost. |
+| Live screen stands still, "Files are being transferred" at the bottom | A file is going to that Amiga, or a backup is running. Keys and picture come through between its pieces; wait for the upload, nothing is lost. |
 | Live screen says "capture failed" | The agent is older than 0.5.0, or the screen mode can't be captured (needs OS 3.0+; colour needs `cybergraphics.library`). |
 | Clicks in a game do nothing | That program tracks the mouse directly and can't be driven remotely (see §7). |
 
