@@ -41,6 +41,7 @@ In English and German.
 - **Files** — browse the drives, copy files both ways and edit text files such as `S:Startup-Sequence`,
   with a backup copy and a check of what was written; follow a log as it grows. Deleting asks first,
   and a name too long for the older file systems is caught before it is cut off.
+  A large upload takes the place of the old file only once it has arrived whole.
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.
 - **Boot sequence** — the startup files as a tree, in the order they run.

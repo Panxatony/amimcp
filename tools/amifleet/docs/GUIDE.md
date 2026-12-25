@@ -120,6 +120,12 @@ To copy files to the Amiga, open the drawer they should go to and click **Upload
 drag them there from the Finder. amifleet asks before it replaces a file. Folders
 cannot be uploaded. ⤓ saves a file to the Mac, or drag it to the Finder.
 
+A file larger than 1 MB arrives under a helper name, `amifleet-xxxx.part`, in the same
+drawer, and takes its own name only when all of it is there. If the upload breaks off,
+the file that was there before is untouched and the helper file is removed; should the
+Amiga be gone at that moment, it stays behind and can be deleted. Replacing a file
+therefore needs room for the old and the new one for a moment.
+
 The older Amiga file systems (OFS, FFS) keep only 30 characters of a name and cut
 the rest off without a word, the ending included. If a name is longer, amifleet
 asks first and offers a shortened one that keeps the ending. It does not ask for

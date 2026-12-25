@@ -18,6 +18,7 @@ damage = 1                  # how many pieces of "damaged" get a wrong checksum
 prot = {"script": "-s--rwed"}
 full = 1                    # how many writes to an existing "full" run out of disk
 drops = 1                   # how many pieces of "flaky" lose their connection
+trouble = ""                # set by "next NAME": piece uploads behave as if to NAME
 
 
 UITREE = """S 0 640x256 depth=4 "Workbench"
@@ -114,6 +115,24 @@ def execute(body):
         path, flags = shlex.split(arg)
         prot[path.split(":")[-1]] = "".join(c if c in flags else "-" for c in "hsparwed")
         return b"\0\0\0\0"
+    if verb == "next":                      # the next upload in pieces misbehaves
+        global trouble
+        trouble = arg
+        return b"\0\0\0\0"
+    if verb in ("Delete", "Rename"):
+        names = [n.split(":")[-1] for n in shlex.split(arg) if n != "QUIET"]
+        try:
+            if names[-1] in prot and "d" not in prot[names[-1]]:
+                raise OSError("object is protected from deletion")
+            if verb == "Delete":
+                os.remove(os.path.join(root, names[0]))
+            elif os.path.exists(os.path.join(root, names[1])):
+                raise OSError("object already exists")
+            else:
+                os.rename(os.path.join(root, names[0]), os.path.join(root, names[1]))
+        except OSError as e:
+            return b"\0\0\0\x14" + str(e).encode("latin-1")
+        return b"\0\0\0\0"
     if verb not in ("sleep", "stubborn"):
         return b"\0\0\0\0" + cmd.encode("latin-1")
     seq += 1
@@ -134,16 +153,18 @@ def execute(body):
 
 
 def put(body, ranged):
-    global damage, drops, full
+    global damage, drops, full, trouble
     off = 0
     if ranged:
         (off,), body = struct.unpack(">I", body[:4]), body[4:]
     n = struct.unpack(">H", body[:2])[0]
     name, data = body[2:2 + n].decode("latin-1").split(":")[-1], body[2 + n:]
+    path = os.path.join(root, name)
+    if ranged and trouble:
+        name = trouble
     if name == "flaky" and off and drops:
         drops -= 1
         raise Drop
-    path = os.path.join(root, name)
     if name == "full" and os.path.exists(path) and full:
         full = 0
         open(path, "wb").write(data[:3])

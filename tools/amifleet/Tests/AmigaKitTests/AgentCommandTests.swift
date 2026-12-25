@@ -90,14 +90,67 @@ final class AgentCommandTests: XCTestCase {
 
     func testDroppedPieceIsSentAgain() async throws {
         try start()
+        _ = try await client.exec("next flaky")
         try await client.sendFile("RAM:flaky", big)
         XCTAssertEqual(try uploaded("flaky"), big)
     }
 
     func testDamagedPieceIsReported() async throws {
         try start()
+        _ = try await client.exec("next damaged")
         do { try await client.sendFile("RAM:damaged", big); XCTFail("accepted a wrong checksum") }
         catch AmigaWireError.refused {}
+    }
+
+    private func leftovers() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: agent.dir.path).filter { $0.hasSuffix(".part") }
+    }
+
+    func testThePiecesAreCollectedUnderAShortNameNextToTheTarget() {
+        XCTAssertEqual(AmigaClient.partName(for: "Work:Spiele/Ein sehr langer Name.lha", tag: 0x1a2b),
+                       "Work:Spiele/amifleet-1a2b.part")
+        XCTAssertEqual(AmigaClient.partName(for: "RAM:x", tag: 7), "RAM:amifleet-0007.part")
+        XCTAssertLessThanOrEqual("amifleet-0007.part".count, UploadPlan.classicLimit)
+        // A name Delete would read as a pattern is written in place.
+        XCTAssertNil(AmigaClient.partName(for: "Work:was?.lha"))
+        XCTAssertNil(AmigaClient.partName(for: "Work:"))
+    }
+
+    func testABrokenUploadLeavesTheOldFileAlone() async throws {
+        try start()
+        let old = Data("the old one".utf8)
+        try await client.putFile("RAM:wichtig", old)
+        _ = try await client.exec("next damaged")
+        do { try await client.sendFile("RAM:wichtig", big); XCTFail("accepted a wrong checksum") }
+        catch AmigaWireError.refused {}
+        XCTAssertEqual(try uploaded("wichtig"), old)
+        for _ in 0..<100 where try !leftovers().isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(try leftovers(), [])                         // the helper file was removed
+    }
+
+    func testAnUploadReplacesWhatWasThere() async throws {
+        try start()
+        try await client.putFile("RAM:ersetzt", Data("the old one".utf8))
+        try await client.sendFile("RAM:ersetzt", big)
+        XCTAssertEqual(try uploaded("ersetzt"), big)
+        XCTAssertEqual(try leftovers(), [])
+    }
+
+    func testAFileThatMayNotBeDeletedIsKeptAndSaidSo() async throws {
+        try start()
+        let old = Data("the old one".utf8)
+        try await client.putFile("RAM:fest", old)
+        _ = try await client.exec("Protect \"RAM:fest\" rwe")
+        do { try await client.sendFile("RAM:fest", big); XCTFail("replaced a protected file") }
+        catch AmigaWireError.refused(let why) { XCTAssertTrue(why.contains("protected"), why) }
+        XCTAssertEqual(try uploaded("fest"), old)
+    }
+
+    func testANameWithAPatternIsStillUploadedInPlace() async throws {
+        try start()
+        try await client.sendFile("RAM:was#1", big)
+        XCTAssertEqual(try uploaded("was#1"), big)
+        XCTAssertEqual(agent.frames("2").count, 0)                  // no Delete, no Rename
     }
 
     func testOldAgentStillGetsTheOldUpload() async throws {

@@ -229,15 +229,58 @@ extension AmigaClient {
         return u32(4)
     }
 
+    /// Where the pieces of an upload to `path` are collected: a short name in
+    /// the same drawer, so that it fits the old file systems and Rename need not
+    /// copy. Nil for a target whose name AmigaDOS could read as a pattern: that
+    /// one is written in place, as before.
+    static func partName(for path: String, tag: UInt16 = .random(in: 0...UInt16.max)) -> String? {
+        guard (try? deleteCommand(for: path)) != nil,
+              let cut = path.lastIndex(where: { $0 == "/" || $0 == ":" }) else { return nil }
+        return String(path[...cut]) + String(format: "amifleet-%04x.part", tag)
+    }
+
     /// Upload in checked pieces. False if the agent is too old (before 0.16);
-    /// nothing has been written then.
+    /// nothing has been written then. The pieces go to a helper file that takes
+    /// the target's name only when all of them have arrived, so an upload that
+    /// breaks off leaves the file that was there untouched.
     func uploadRanges(_ path: String, _ data: Data,
                       progress: (@Sendable (Double) -> Void)?) async throws -> Bool {
+        let part = Self.partName(for: path)
         do {
-            try await putRange(path, offset: 0, Data())         // creates it empty
+            try await putRange(part ?? path, offset: 0, Data())     // creates it empty
         } catch AmigaWireError.refused(let msg) where msg.contains("unknown command") {
             return false
         }
+        guard let part else {
+            try await sendRanges(path, data, progress: progress)
+            return true
+        }
+        do {
+            try await sendRanges(part, data, progress: progress)
+            try await putInPlace(part, as: path)
+        } catch {
+            // Not awaited: an Amiga that has gone would hold up the message.
+            let me = self
+            Task.detached { _ = try? await me.exec("Delete \"\(part)\" QUIET", deadline: 30) }
+            throw error
+        }
+        return true
+    }
+
+    /// Rename fails if the name is taken, so the old file goes first. Both take
+    /// a moment; all the minutes before, the old file was whole.
+    private func putInPlace(_ part: String, as path: String) async throws {
+        let (_, gone) = try await exec("Delete \"\(path)\" QUIET", deadline: 30)   // fails if there is none
+        let (rc, out) = try await exec("Rename \"\(part)\" \"\(path)\"", deadline: 30)
+        guard rc == 0 else {
+            let said = (out + "\n" + gone).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw AmigaWireError.refused(Language.t("\(path) could not be replaced: \(said)",
+                                                    "\(path) ließ sich nicht ersetzen: \(said)"))
+        }
+    }
+
+    private func sendRanges(_ path: String, _ data: Data,
+                            progress: (@Sendable (Double) -> Void)?) async throws {
         let lane = await Lane.of(self)
         var size = 0, offset = 0
         while offset < data.count {
@@ -256,14 +299,14 @@ extension AmigaClient {
                 }
             }
             offset += piece.count
-            progress?(Double(offset) / Double(data.count))
+            // The last step is the renaming.
+            progress?(Double(offset) / Double(data.count) * 0.99)
             if offset < data.count { await lane.breathe() }
         }
         guard size == data.count else {
             throw AmigaWireError.refused(Language.t("\(path) is \(size) bytes on the Amiga, expected \(data.count)",
                                                     "\(path) hat auf dem Amiga \(size) statt \(data.count) Bytes"))
         }
-        return true
     }
 
     static func adler32(_ data: Data) -> UInt32 {
