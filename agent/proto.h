@@ -128,6 +128,11 @@
                            * and load (CPU, 0-100, since the previous LOAD).
                            * The first LOAD starts the measurement and has no
                            * load line; it ends when nobody asks any more. */
+#define CMD_LAST    0x1F  /* empty. key=value lines for after a crash: alert and
+                           * alert_task (exec's LastAlert, hex), now and boot
+                           * (the Amiga's clock, seconds), state (the file given
+                           * with STATE=, or "off") and one prev= line for each
+                           * state the run before this one wrote down. */
 #define CLAIM_PREEMPT 0x01  /* take the lease from a holder of LOWER priority;
                              * the holder goes back to the head of the queue
                              * and is told on its next request */
@@ -222,6 +227,6 @@
 #define SHOTF_HAM 0x01  /* HAM6 (depth 6) or HAM8 (depth 8): decode on the Mac */
 #define SHOTF_EHB 0x02  /* Extra Half-Brite: colours 32-63 are 0-31 halved */
 
-#define AMIAGENT_VERSION "0.18.1"
+#define AMIAGENT_VERSION "0.19.0"
 
 #endif /* AMIMCP_PROTO_H */

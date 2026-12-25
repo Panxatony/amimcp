@@ -54,6 +54,7 @@ CMD_CLAIM = 0x1B
 CMD_RELEASE = 0x1C
 CMD_LEASES = 0x1D
 CMD_LOAD = 0x1E
+CMD_LAST = 0x1F
 
 # CMD_CLAIM flags (agent/proto.h)
 CLAIM_PREEMPT = 0x01
@@ -529,6 +530,23 @@ class Amiga:
         """`uptime` in seconds and, from the second call on, CPU `load` in
         percent since the previous call. Needs agent 0.18."""
         return parse_kv(self._request(CMD_LOAD).decode("latin-1", "replace"))
+
+    def last(self) -> dict:
+        """What is known after a crash: `alert` and `alert_task` (exec's last
+        alert, hex, absent if there was none), `now` and `boot` (the Amiga's
+        clock, seconds), `state` (the file given with STATE=, or "off") and
+        `prev`, the states the run before this one wrote down, oldest first,
+        each a dict. Needs agent 0.19."""
+        out: dict = {"prev": []}
+        for line in self._request(CMD_LAST).decode("latin-1", "replace").splitlines():
+            key, sep, value = line.partition("=")
+            if not sep:
+                continue
+            if key == "prev":
+                out["prev"].append(dict(f.split("=", 1) for f in value.split() if "=" in f))
+            else:
+                out[key] = value
+        return out
 
     def rexx_ports(self) -> list[str]:
         """List the Amiga's public message ports — what ARexx can `address`."""

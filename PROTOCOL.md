@@ -75,6 +75,7 @@ exception: it precedes the real request on the same connection.
 | 0x1C | `RELEASE` | *(empty)* | `key=value` lines |
 | 0x1D | `LEASES` | *(empty)* | `key=value` lines |
 | 0x1E | `LOAD` | *(empty)* | `key=value` lines — see below |
+| 0x1F | `LAST` | *(empty)* | `key=value` lines for after a crash — see below |
 
 Text payloads are **not** NUL-terminated; the frame length delimits them.
 
@@ -199,6 +200,43 @@ over. It exists only while somebody asks and ends 15 seconds after the last
 `LOAD`. Serving requests is work too: the agent's own share is part of the figure.
 Like `INFO`, `LOAD` is answered whoever holds the lease, and while paused.
 
+## `LAST` (0.19)
+
+What can be told after a crash.
+
+```
+alert=8100000F
+alert_task=0021A3C8
+now=1546000000
+boot=1545999000
+state=Work:amiagent.state
+every=60
+prev=t=1545990000 boot=1545900000 chip=1800000 fast=60000000 largest=40000000 tasks=31 cmd=INFO
+prev=t=1545990060 boot=1545900000 chip=1700000 fast=900000 largest=300000 tasks=33 cmd=PUTRANGE
+```
+
+- `alert` and `alert_task` are exec's `LastAlert`, in hex: the alert number and
+  the task it names. Exec carries them over the reset that follows a guru, and
+  a recoverable alert since then replaces them. Both lines are missing if there
+  has been none since power-on.
+- `now` and `boot` are the Amiga's own clock in seconds since 1 January 1978:
+  the time of the answer, and when the Amiga booted (0 if that cannot be told).
+- `state` is the file given with `STATE=`, or `off`; `every` the interval in
+  seconds. `state_error` says that writing it failed three times in a row and
+  was given up.
+- Each `prev` line is one state the run **before** this one wrote down, oldest
+  first, eight at most: `t` (the clock then), `boot` (when that run's Amiga had
+  booted), free `chip` and `fast` memory, the `largest` block, the number of
+  `tasks`, and `cmd`, the command served last. A run that ended on purpose
+  closes with a line `stop=1`. So a last line without `stop=1` whose `boot`
+  differs from the present one is a run the Amiga did not survive.
+
+The state file is off unless `STATE=<file>` is given, because it is a write to
+a disk at regular intervals: a crash in the middle of one leaves that volume to
+be validated. The lines go by turns into `<file>.a` and `<file>.b`, about 1 KB
+each, so the one not being written is whole. `RAM:` is no use for it. Like
+`LOAD`, `LAST` is answered whoever holds the lease, and while paused.
+
 ## Leases (0.17)
 
 For several clients sharing one Amiga — in practice several Claude sessions,
@@ -266,6 +304,8 @@ Shell arguments or tool types, same names:
 - `WAITNET=<s>` keeps trying `bsdsocket.library` for that long, instead of
   failing at once when the TCP/IP stack comes up after the agent starts.
 - `CX_PRIORITY=<n>` is the commodity priority.
+- `STATE=<file>` writes down how the machine is doing, for `LAST` after a crash
+  (0.19). `STATEEVERY=<s>` is how often, 60 by default and 10 at least.
 
 ## Statuses (response `code`)
 
