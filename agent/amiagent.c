@@ -293,6 +293,18 @@ static void board_close(void)
  * Socket helpers
  * ------------------------------------------------------------------ */
 
+static ULONG now_secs(void);            /* defined below, with the leases */
+static ULONG age(ULONG now, ULONG t);
+
+/* WaitSelect takes the Ctrl-C it reports. Whoever asked gives up on the
+ * request, but the signal was meant for the agent, so it is put back for the
+ * main loop to find. */
+static int ctrl_c_again(void)
+{
+    SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
+    return -1;
+}
+
 /* Wait until `sock` is readable. Returns 1 ready, 0 timed out, -1 on Ctrl-C or
  * error. Going through WaitSelect rather than a blocking recv() is what keeps
  * Ctrl-C able to stop the daemon while it is parked waiting for a client. */
@@ -309,7 +321,7 @@ static int sock_readable(int sock, long secs)
     tv.tv_usec = 0;
 
     n = WaitSelect(sock + 1, &rd, NULL, NULL, secs < 0 ? NULL : &tv, &sigs);
-    if (sigs & SIGBREAKF_CTRL_C) return -1;
+    if (sigs & SIGBREAKF_CTRL_C) return ctrl_c_again();
     if (n < 0) return -1;
     if (n == 0) return 0;
     return FD_ISSET(sock, &rd) ? 1 : 0;
@@ -329,21 +341,39 @@ static int sock_writable(int sock, long secs)
     tv.tv_sec = secs;
     tv.tv_usec = 0;
     n = WaitSelect(sock + 1, NULL, &wr, NULL, &tv, &sigs);
-    if (sigs & SIGBREAKF_CTRL_C) return -1;
+    if (sigs & SIGBREAKF_CTRL_C) return ctrl_c_again();
     if (n <= 0) return n < 0 ? -1 : 0;
     return FD_ISSET(sock, &wr) ? 1 : 0;
+}
+
+/* How long a read of `len` bytes may take in all: a client is expected to
+ * manage half a kilobyte a second. Without this a client sending a byte now
+ * and then would keep the agent, which serves one at a time, for itself. */
+#define RECV_BASE 30UL
+#define RECV_IDLE 60UL
+
+static long recv_wait(ULONG began, ULONG allow)
+{
+    ULONG used = age(now_secs(), began);
+    if (used >= allow) return 0;
+    return (long)(allow - used > RECV_IDLE ? RECV_IDLE : allow - used);
 }
 
 /* Read exactly len bytes. Returns 1 on success, 0 on EOF/error/break. */
 static int recv_all(int sock, UBYTE *buf, ULONG len)
 {
+    ULONG began = now_secs(), allow = RECV_BASE + len / 512;
+    long wait;
 #ifdef AMIAGENT_SSL
     if (g_ssl) {
         /* SSL_read returns decrypted bytes; a TLS record may hold several
-         * requests' worth, so the library buffers what select() can't see —
-         * hence no WaitSelect here. */
+         * requests' worth, so the library buffers what select() can't see:
+         * wait for the socket only when that buffer is empty. */
         while (len) {
-            int got = SSL_read(g_ssl, buf, (int)(len > 0x7000 ? 0x7000 : len));
+            int got;
+            if (!SSL_pending(g_ssl) &&
+                (!(wait = recv_wait(began, allow)) || sock_readable(sock, wait) <= 0)) return 0;
+            got = SSL_read(g_ssl, buf, (int)(len > 0x7000 ? 0x7000 : len));
             if (got <= 0) return 0;
             buf += got;
             len -= (ULONG)got;
@@ -353,8 +383,7 @@ static int recv_all(int sock, UBYTE *buf, ULONG len)
 #endif
     while (len) {
         long got;
-        int r = sock_readable(sock, 120);
-        if (r <= 0) return 0;
+        if (!(wait = recv_wait(began, allow)) || sock_readable(sock, wait) <= 0) return 0;
         got = recv(sock, (char *)buf, (int)(len > 0x7000 ? 0x7000 : len), 0);
         if (got < 0 && Errno() == EWOULDBLOCK) continue;
         if (got <= 0) return 0;
@@ -369,7 +398,9 @@ static int send_all(int sock, const UBYTE *buf, ULONG len)
 #ifdef AMIAGENT_SSL
     if (g_ssl) {
         while (len) {
-            int put = SSL_write(g_ssl, buf, (int)(len > 0x7000 ? 0x7000 : len));
+            int put;
+            if (sock_writable(sock, 60) <= 0) return 0;
+            put = SSL_write(g_ssl, buf, (int)(len > 0x7000 ? 0x7000 : len));
             if (put <= 0) return 0;
             buf += put;
             len -= (ULONG)put;
@@ -435,6 +466,15 @@ static int send_err(int sock, const char *msg)
     return send_resp(sock, ST_ERR, msg, (ULONG)strlen(msg));
 }
 
+/* The same for a helper whose caller must stop: send_err() answers 1 when the
+ * message got through, which such a caller would take for "carry on" and send
+ * a second reply after the first. */
+static int refuse(int sock, const char *msg)
+{
+    send_err(sock, msg);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ *
  * Growable byte buffer (directory listings, sysinfo)
  * ------------------------------------------------------------------ */
@@ -483,6 +523,49 @@ static char *dup_cstr(const UBYTE *p, ULONG len)
     if (len) CopyMem((APTR)p, s, len);
     s[len] = '\0';
     return s;
+}
+
+/* 1 when the client has hung up. A request is one frame and then silence
+ * until the answer, so anything else that arrives is nobody's: it is read and
+ * dropped, or the end of the connection could never show behind it. Over TLS
+ * the end is a record of its own, which only the library can tell from data. */
+static int client_left(int sock)
+{
+    fd_set rd;
+    struct timeval tv;
+    char scrap[64];
+    LONG n, got;
+
+    FD_ZERO(&rd);
+    FD_SET(sock, &rd);
+    tv.tv_sec = 0; tv.tv_usec = 0;
+    n = WaitSelect(sock + 1, &rd, NULL, NULL, &tv, NULL);
+    if (n < 0) return 1;
+    if (n == 0 || !FD_ISSET(sock, &rd)) return 0;
+#ifdef AMIAGENT_SSL
+    if (g_ssl) {
+        if (SSL_peek(g_ssl, scrap, 1) <= 0) return 1;
+        SSL_read(g_ssl, scrap, sizeof scrap);
+        return 0;
+    }
+#endif
+    got = recv(sock, scrap, sizeof scrap, 0);
+    if (got > 0) return 0;
+    return !(got < 0 && Errno() == EWOULDBLOCK);
+}
+
+/* Delay(), for as long as somebody waits for the answer: 0 when the client
+ * hung up meanwhile or Ctrl-C came, which stays pending. */
+static int nap(int sock, ULONG ticks)
+{
+    while (ticks) {
+        ULONG t = ticks > 25 ? 25 : ticks;
+        Delay(t);
+        ticks -= t;
+        if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) return 0;
+        if (ticks && client_left(sock)) return 0;
+    }
+    return 1;
 }
 
 static int do_ping(int sock)
@@ -566,11 +649,10 @@ struct job {
     char cmd[512];
     char outname[64], errname[64];
     int have_err;
-    struct Task *parent;
-    BYTE sigbit;
     struct Process *proc;
     ULONG clis[8];           /* CLI numbers that existed before we started */
     ULONG started;           /* Delay ticks elapsed, for the "still running" message */
+    ULONG ended;             /* now_secs() when jobs_tidy() first saw it done, or 0 */
 };
 
 /* The current job. A pointer so ABANDON can hand the slot to a fresh struct
@@ -604,8 +686,6 @@ static void cli_snapshot(ULONG *bits)
 static void job_entry(void)
 {
     struct job *j;
-    struct Task *parent;
-    ULONG donemask;
     BPTR in, out, err = 0;
 
     /* Our own job, which may stop being g_job while we run. The parent stores
@@ -641,18 +721,25 @@ static void job_entry(void)
     if (out) Close(out);
     if (err) Close(err);
 
-    /* Copy first: once done is set an abandoned job's struct may be freed. */
-    parent = j->parent;
-    donemask = 1UL << j->sigbit;
+    /* The last touch: once done is set an abandoned job's struct may be freed.
+     * The parent polls for it. */
     j->done = 1;
-    Signal(parent, donemask);
+}
+
+/* Delete a finished job's captured output. T: is usually RAM:, so what stays
+ * there is memory nobody gets back. */
+static void job_files_drop(struct job *j)
+{
+    if (!j->outname[0]) return;
+    DeleteFile((STRPTR)j->outname);
+    if (j->have_err) DeleteFile((STRPTR)j->errname);
+    j->outname[0] = '\0';
 }
 
 /* Finish with a completed job: temp files gone, slot free for the next one. */
 static void job_reap(void)
 {
-    DeleteFile((STRPTR)g_job.outname);
-    if (g_job.have_err) DeleteFile((STRPTR)g_job.errname);
+    job_files_drop(g_jobp);
     g_job.busy = 0;
     g_job.done = 0;
     g_job.proc = NULL;
@@ -665,8 +752,38 @@ static void abandoned_reap(void)
     for (i = 0; i < MAX_ABANDONED; i++) {
         struct job *j = g_abandoned[i];
         if (!j || !j->done) continue;
-        DeleteFile((STRPTR)j->outname);
-        if (j->have_err) DeleteFile((STRPTR)j->errname);
+        job_files_drop(j);
+        if (j != &g_first_job) FreeVec(j);
+        g_abandoned[i] = NULL;
+    }
+}
+
+/* How long the output of a command that outlived its deadline stays in T:
+ * after its end. Clients follow such a command by reading that file, so it
+ * must not go at once; but nobody may ever come for it. */
+#define JOB_KEEP 300UL
+static ULONG now_secs(void);            /* defined below, with the leases */
+static ULONG age(ULONG now, ULONG t);
+
+static int job_expired(struct job *j)
+{
+    ULONG now;
+    if (!j->done) return 0;
+    now = now_secs();
+    if (!j->ended) j->ended = now;
+    return age(now, j->ended) >= JOB_KEEP;
+}
+
+/* Between requests: delete output nobody came for. The current slot itself
+ * stays as it is, for BREAK and ABANDON to say it had finished. */
+static void jobs_tidy(void)
+{
+    int i;
+    if (g_job.busy && job_expired(g_jobp)) job_files_drop(g_jobp);
+    for (i = 0; i < MAX_ABANDONED; i++) {
+        struct job *j = g_abandoned[i];
+        if (!j || !job_expired(j)) continue;
+        job_files_drop(j);
         if (j != &g_first_job) FreeVec(j);
         g_abandoned[i] = NULL;
     }
@@ -746,15 +863,13 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
     if (g_job.busy) {
         sprintf(msg,
                 "a command is still running after %lus and this agent runs one "
-                "at a time: \"%s\". Send BREAK to try to stop it, ABANDON to "
+                "at a time: \"%.400s\". Send BREAK to try to stop it, ABANDON to "
                 "leave it running and carry on, or wait.",
                 (unsigned long)(g_job.started / 50), g_job.cmd);
         return send_err(sock, msg);
     }
 
     if (len >= sizeof g_job.cmd) return send_err(sock, "command line too long");
-    if (g_job.sigbit == 0 && (g_job.sigbit = AllocSignal(-1)) == -1)
-        return send_err(sock, "no signal available");
 
     CopyMem((APTR)payload, g_job.cmd, len);
     g_job.cmd[len] = '\0';
@@ -765,10 +880,10 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
             (unsigned long)FindTask(NULL), (unsigned long)g_job_seq);
     sprintf(g_job.errname, "T:amiagent-%08lx-%lu.err",
             (unsigned long)FindTask(NULL), (unsigned long)g_job_seq);
-    g_job.parent = FindTask(NULL);
     g_job.rc = -1;
     g_job.done = 0;
     g_job.started = 0;
+    g_job.ended = 0;
 
     say("exec: %s\n", g_job.cmd);
 
@@ -780,7 +895,6 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
 
     cli_snapshot(g_job.clis);
 
-    SetSignal(0, 1UL << g_job.sigbit);   /* clear any stale completion signal */
     g_job.busy = 1;
     g_job.proc = CreateNewProcTags(NP_Entry, (ULONG)job_entry,
                                    NP_Name, (ULONG)"amiagent-command",
@@ -793,7 +907,9 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
     g_job.proc->pr_Task.tc_UserData = g_jobp;   /* job_entry waits for this */
 
     /* Poll rather than Wait() so Ctrl-C on the agent still works and the
-     * deadline is honoured. 1/10s costs nothing next to running a command. */
+     * deadline is honoured. 1/10s costs nothing next to running a command.
+     * A client that hangs up has stopped waiting whatever deadline it gave:
+     * the command carries on as after the deadline, and the agent is free. */
     limit = (ULONG)timeout * 50UL;
     while (!g_job.done) {
         if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) break;
@@ -801,6 +917,10 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
         Delay(5);
         waited += 5;
         g_job.started = waited;
+        if (waited % 50 == 0 && client_left(sock)) {
+            say("exec: nobody waits any more, command left running\n");
+            break;
+        }
     }
 
     if (g_job.done) return job_reply(sock);
@@ -808,8 +928,9 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
     sprintf(msg,
             "still running after %us. The agent is NOT stuck - it is back to "
             "accepting connections, and other commands still work. Send BREAK "
-            "to try to stop it, or run EXEC again later to pick up the result.",
-            (unsigned)timeout);
+            "to try to stop it, or wait: EXEC works again once it has ended. What "
+            "it prints is in %s, until 5 minutes after its end or the next EXEC.",
+            (unsigned)timeout, g_job.outname);
     return send_err(sock, msg);
 }
 
@@ -834,7 +955,6 @@ static int do_abandon(int sock)
                               "reboot the Amiga");
     fresh = AllocVec(sizeof *fresh, MEMF_PUBLIC | MEMF_CLEAR);
     if (!fresh) return send_err(sock, "no memory");
-    fresh->sigbit = g_job.sigbit;
 
     sprintf(msg, "abandoned \"%s\". It is still running; EXEC works again.",
             g_job.cmd);
@@ -863,8 +983,10 @@ static ULONG break_job(void)
     ULONG now[8];
     ULONG n, max, hit = 0;
 
+    /* The command sets `done` as its last act and is gone soon after, so
+     * the look and the signal must not be parted. */
     Forbid();
-    if (g_job.proc) { Signal(&g_job.proc->pr_Task, SIGBREAKF_CTRL_C); hit++; }
+    if (g_job.proc && !g_job.done) { Signal(&g_job.proc->pr_Task, SIGBREAKF_CTRL_C); hit++; }
     Permit();
 
     cli_snapshot(now);
@@ -914,81 +1036,162 @@ struct RxsLib *RexxSysBase;   /* opened per call; the agent runs one at a time *
 static struct MsgPort *g_rexxhost;
 static void rexxhost_drain(void);
 
+/* A program sent to ARexx, and everything that must outlive it. */
+struct rexxcall {
+    struct MsgPort *reply;
+    struct RexxMsg *rm;
+    char host[12];           /* rm points at it, so it must not be in our code */
+};
+
+/* Programs nobody waits for any more. RexxMast still owns their messages, so
+ * they can only be freed once it has replied. */
+#define MAX_REXXLEFT 8
+static struct rexxcall *g_rexxleft[MAX_REXXLEFT];
+
+/* Free a call that has been answered, or was never sent. Closes the library
+ * open that belongs to it. */
+static void rexxcall_free(struct rexxcall *c)
+{
+    if (c->rm) {
+        if (c->rm->rm_Args[0]) DeleteArgstring((STRPTR)c->rm->rm_Args[0]);
+        DeleteRexxMsg(c->rm);
+    }
+    if (c->reply) DeleteMsgPort(c->reply);
+    FreeVec(c);
+    CloseLibrary((struct Library *)RexxSysBase);
+}
+
+/* The RESULT string of an answered call, or NULL. With a return code other
+ * than 0, rm_Result2 is a number. */
+static char *rexxcall_result(struct rexxcall *c)
+{
+    return c->rm->rm_Result1 == 0 ? (char *)c->rm->rm_Result2 : NULL;
+}
+
+/* Clear up abandoned programs that have finished since. */
+static void rexxleft_reap(void)
+{
+    int i;
+    for (i = 0; i < MAX_REXXLEFT; i++) {
+        struct rexxcall *c = g_rexxleft[i];
+        char *res;
+        if (!c || !GetMsg(c->reply)) continue;
+        if ((res = rexxcall_result(c)) != NULL) DeleteArgstring((STRPTR)res);
+        rexxcall_free(c);
+        g_rexxleft[i] = NULL;
+    }
+}
+
+/* On the way out. What is still running answers to a port that signals nobody,
+ * so its reply is safe after we are gone; those few hundred bytes stay behind
+ * rather than the exit waiting for a program that may never end. */
+static void rexxleft_close(void)
+{
+    int i;
+    for (i = 0; i < MAX_REXXLEFT; i++)
+        if (g_rexxleft[i]) g_rexxleft[i]->reply->mp_Flags = PA_IGNORE;
+    rexxleft_reap();
+}
+
 static int do_arexx(int sock, const UBYTE *payload, ULONG len)
 {
-    char *cmd;
-    struct MsgPort *reply, *rexxport;
-    struct RexxMsg *rm;
+    char *cmd, *result;
+    struct MsgPort *rexxport;
+    struct rexxcall *c;
     LONG rc;
-    char *result = NULL;
     UBYTE rcbuf[4];
     ULONG rlen;
+    int slot;
+
+    rexxleft_reap();
+    for (slot = 0; slot < MAX_REXXLEFT && g_rexxleft[slot]; slot++) ;
+    if (slot == MAX_REXXLEFT)
+        return send_err(sock, "too many ARexx programs are still running");
 
     cmd = dup_cstr(payload, len);
-    if (!cmd) return send_err(sock, "out of memory");
+    c = (struct rexxcall *)AllocVec(sizeof *c, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!cmd || !c) {
+        if (cmd) FreeVec(cmd);
+        if (c) FreeVec(c);
+        return send_err(sock, "out of memory");
+    }
+    strcpy(c->host, "AMIAGENT");
 
     RexxSysBase = (struct RxsLib *)OpenLibrary("rexxsyslib.library", 0);
-    if (!RexxSysBase) { FreeVec(cmd); return send_err(sock, "rexxsyslib.library not available"); }
-
-    reply = CreateMsgPort();
-    if (!reply) {
-        CloseLibrary((struct Library *)RexxSysBase); FreeVec(cmd);
-        return send_err(sock, "could not create a reply port");
+    if (!RexxSysBase) {
+        FreeVec(c); FreeVec(cmd);
+        return send_err(sock, "rexxsyslib.library not available");
     }
 
-    rm = CreateRexxMsg(reply, NULL, "AMIAGENT");
-    if (!rm) {
-        DeleteMsgPort(reply); CloseLibrary((struct Library *)RexxSysBase); FreeVec(cmd);
+    c->reply = CreateMsgPort();
+    if (c->reply) c->rm = CreateRexxMsg(c->reply, NULL, (STRPTR)c->host);
+    if (c->rm) c->rm->rm_Args[0] = CreateArgstring(cmd, (LONG)strlen(cmd));
+    FreeVec(cmd);
+    if (!c->rm || !c->rm->rm_Args[0]) {
+        rexxcall_free(c);
         return send_err(sock, "could not create the ARexx message");
     }
-    rm->rm_Args[0] = CreateArgstring(cmd, (LONG)strlen(cmd));
-    rm->rm_Action = RXCOMM | RXFF_STRING | RXFF_RESULT;   /* the string IS the program */
+    c->rm->rm_Action = RXCOMM | RXFF_STRING | RXFF_RESULT;   /* the string IS the program */
 
     /* Hand it to RexxMast's port, atomically so the port can't vanish under us. */
     Forbid();
     rexxport = FindPort("REXX");
-    if (rexxport) PutMsg(rexxport, (struct Message *)rm);
+    if (rexxport) PutMsg(rexxport, (struct Message *)c->rm);
     Permit();
 
     if (!rexxport) {
-        DeleteArgstring((STRPTR)rm->rm_Args[0]);
-        DeleteRexxMsg(rm);
-        DeleteMsgPort(reply);
-        CloseLibrary((struct Library *)RexxSysBase);
-        FreeVec(cmd);
+        rexxcall_free(c);
         return send_err(sock, "ARexx is not running (no REXX port - start RexxMast)");
     }
 
     /* Wait for the reply, but keep serving our own ARexx port meanwhile -
-     * the program we just launched may legitimately `address AMIAGENT`. */
-    {
-        ULONG rsig = 1UL << reply->mp_SigBit;
+     * the program we just launched may legitimately `address AMIAGENT`.
+     *
+     * A program can also hang for good, and nothing but this loop would ever
+     * notice. There is no deadline in the request, so the client's patience is
+     * the deadline: when it hangs up, or on Ctrl-C, the program is left to
+     * itself and the agent carries on. */
+    while (!GetMsg(c->reply)) {
         ULONG hsig = g_rexxhost ? (1UL << g_rexxhost->mp_SigBit) : 0;
-        for (;;) {
-            ULONG got = Wait(rsig | hsig);
-            if (hsig && (got & hsig)) rexxhost_drain();
-            if (got & rsig) break;
+        ULONG sigs = SIGBREAKF_CTRL_C | hsig | (1UL << c->reply->mp_SigBit);
+        struct timeval tv;
+        fd_set rd;
+        LONG n;
+        int gone = 0;
+
+        FD_ZERO(&rd);
+        FD_SET(sock, &rd);
+        tv.tv_sec = 2; tv.tv_usec = 0;
+        n = WaitSelect(sock + 1, &rd, NULL, NULL, &tv, &sigs);
+
+        if (hsig && (sigs & hsig)) rexxhost_drain();
+        if (sigs & SIGBREAKF_CTRL_C) {
+            SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);  /* for the main loop */
+            gone = 1;
+        } else if (n > 0 && FD_ISSET(sock, &rd)) {
+            gone = client_left(sock);
+        } else if (n < 0 && !sigs) {
+            Delay(25);                      /* the stack is in trouble: no spinning */
+        }
+        if (gone) {
+            g_rexxleft[slot] = c;
+            say("arexx: nobody waits any more, program left running\n");
+            return 0;
         }
     }
-    while (GetMsg(reply)) { /* exactly one - our own message comes back */ }
 
-    rc = rm->rm_Result1;
-    if (rc == 0 && rm->rm_Result2) result = (char *)rm->rm_Result2;   /* an argstring */
+    rc = c->rm->rm_Result1;
+    result = rexxcall_result(c);
 
-    rcbuf[0] = (UBYTE)(rc >> 24); rcbuf[1] = (UBYTE)(rc >> 16);
-    rcbuf[2] = (UBYTE)(rc >> 8);  rcbuf[3] = (UBYTE)rc;
+    put_be32(rcbuf, (ULONG)rc);
     rlen = result ? (ULONG)strlen(result) : 0;
     if (send_hdr(sock, ST_OK, 4 + rlen)) {
         send_all(sock, rcbuf, 4);
         if (rlen) send_all(sock, (const UBYTE *)result, rlen);
     }
 
-    if (rc == 0 && rm->rm_Result2) DeleteArgstring((STRPTR)rm->rm_Result2);
-    DeleteArgstring((STRPTR)rm->rm_Args[0]);
-    DeleteRexxMsg(rm);
-    DeleteMsgPort(reply);
-    CloseLibrary((struct Library *)RexxSysBase);
-    FreeVec(cmd);
+    if (result) DeleteArgstring((STRPTR)result);
+    rexxcall_free(c);
     return 1;
 }
 
@@ -1004,7 +1207,7 @@ static int do_get(int sock, const UBYTE *payload, ULONG len)
     fh = Open((STRPTR)path, MODE_OLDFILE);
     if (!fh) {
         char msg[300];
-        sprintf(msg, "cannot open \"%s\" for reading (DOS error %ld)",
+        sprintf(msg, "cannot open \"%.200s\" for reading (DOS error %ld)",
                 path, (long)IoErr());
         FreeVec(path);
         return send_err(sock, msg);
@@ -1043,7 +1246,7 @@ static int do_getrange(int sock, const UBYTE *payload, ULONG len)
     fh = Open((STRPTR)path, MODE_OLDFILE);
     if (!fh) {
         char msg[300];
-        sprintf(msg, "cannot open \"%s\" for reading (DOS error %ld)", path, (long)IoErr());
+        sprintf(msg, "cannot open \"%.200s\" for reading (DOS error %ld)", path, (long)IoErr());
         FreeVec(path); return send_err(sock, msg);
     }
     FreeVec(path);
@@ -1361,7 +1564,7 @@ static int do_put(int sock, const UBYTE *head, ULONG headlen, ULONG total)
     fh = Open((STRPTR)path, MODE_NEWFILE);
     if (!fh) {
         char msg[300];
-        sprintf(msg, "cannot open \"%s\" for writing (DOS error %ld)",
+        sprintf(msg, "cannot open \"%.200s\" for writing (DOS error %ld)",
                 path, (long)IoErr());
         FreeVec(path);
         return send_err(sock, msg);
@@ -1453,7 +1656,7 @@ static int do_putrange(int sock, const UBYTE *head, ULONG headlen, ULONG total)
             fh = Open((STRPTR)path, MODE_NEWFILE);
     }
     if (!fh) {
-        sprintf(msg, "cannot open \"%s\" for writing (DOS error %ld)", path, (long)IoErr());
+        sprintf(msg, "cannot open \"%.200s\" for writing (DOS error %ld)", path, (long)IoErr());
         FreeVec(path);
         drain(sock, total - headlen);
         return send_err(sock, msg);
@@ -1465,7 +1668,7 @@ static int do_putrange(int sock, const UBYTE *head, ULONG headlen, ULONG total)
     if (offset == PUTRANGE_APPEND) {
         pos = size;
     } else if (offset > size) {
-        sprintf(msg, "offset %lu is past the end of \"%s\" (%lu bytes)",
+        sprintf(msg, "offset %lu is past the end of \"%.200s\" (%lu bytes)",
                 (unsigned long)offset, path, (unsigned long)size);
         Close(fh); FreeVec(path);
         drain(sock, total - headlen);
@@ -1552,7 +1755,7 @@ static int do_list(int sock, const UBYTE *payload, ULONG len)
     lock = Lock((STRPTR)path, ACCESS_READ);
     if (!lock) {
         char msg[300];
-        sprintf(msg, "cannot lock \"%s\" (DOS error %ld)", path, (long)IoErr());
+        sprintf(msg, "cannot lock \"%.200s\" (DOS error %ld)", path, (long)IoErr());
         FreeVec(path);
         return send_err(sock, msg);
     }
@@ -1768,7 +1971,7 @@ static int do_load(int sock)
 static int do_info(int sock)
 {
     struct buf b;
-    char line[256];
+    char line[300];    /* "cwd=" and a full cwd[] must fit */
     struct ExecBase *sb = SysBase;
     int ok = 1;
     BPTR lock;
@@ -1888,39 +2091,48 @@ static UWORD slice_rows(ULONG limit, ULONG per_row, UWORD left)
     return n < left ? (UWORD)n : left;
 }
 
-/* Between slices a screen can close and another open at the same address. */
-static int same_screen(struct Screen *scr, struct BitMap *bm, WORD width, WORD height)
+/* A rectangle of a screen, with what identifies that screen. Filled in while
+ * the task switcher is held off; `scr` may only be looked into again the same
+ * way, and after asking same_screen(). */
+struct region {
+    struct Screen *scr;
+    struct BitMap *bm;
+    WORD sw, sh;
+    UWORD depth;
+    UWORD x, y, w, h;
+};
+
+/* Between slices a screen can close and another open at the same address.
+ * Call with the task switcher held off. */
+static int same_screen(const struct region *r)
 {
-    return screen_still_open(scr) && scr->RastPort.BitMap == bm &&
-           scr->Width == width && scr->Height == height;
+    return screen_still_open(r->scr) && r->scr->RastPort.BitMap == r->bm &&
+           r->scr->Width == r->sw && r->scr->Height == r->sh;
 }
 
 /* Packed RGB24 of a rectangle into `pix`. 1 = done, 0 = ReadPixelArray failed,
  * -1 = the screen closed. */
-static int read_truecolor(struct Screen *scr, UBYTE *pix,
-                          UWORD x, UWORD y, UWORD w, UWORD h)
+static int read_truecolor(const struct region *r, UBYTE *pix)
 {
-    struct BitMap *bm = scr->RastPort.BitMap;
-    WORD sw = scr->Width, sh = scr->Height;
-    ULONG rowbytes = (ULONG)w * 3UL;
+    ULONG rowbytes = (ULONG)r->w * 3UL;
     UWORD row, n;
     int ok = 1;
 
-    for (row = 0; row < h && ok == 1; row += n) {
-        n = slice_rows(SLICE_BYTES, rowbytes, (UWORD)(h - row));
+    for (row = 0; row < r->h && ok == 1; row += n) {
+        n = slice_rows(SLICE_BYTES, rowbytes, (UWORD)(r->h - row));
         Forbid();
-        if (!same_screen(scr, bm, sw, sh)) ok = -1;
+        if (!same_screen(r)) ok = -1;
         else ok = ReadPixelArray(pix + (ULONG)row * rowbytes, 0, 0, (UWORD)rowbytes,
-                                 &scr->RastPort, x, (UWORD)(y + row), w, n,
+                                 &r->scr->RastPort, r->x, (UWORD)(r->y + row), r->w, n,
                                  RECTFMT_RGB) != 0;
         Permit();
     }
     return ok;
 }
 
-static int shot_truecolor(int sock, struct Screen *scr,
-                          UWORD sx, UWORD sy, UWORD w, UWORD h)
+static int shot_truecolor(int sock, const struct region *r)
 {
+    UWORD w = r->w, h = r->h;
     ULONG rowbytes = (ULONG)w * 3UL;
     ULONG pixbytes = rowbytes * (ULONG)h;
     UBYTE *pix, hdr[8];
@@ -1940,7 +2152,7 @@ static int shot_truecolor(int sock, struct Screen *scr,
     if (!pix) return send_err(sock, "not enough memory for the screen buffer");
 
     /* The slow part, pushing it down the socket, happens after the read. */
-    ok = read_truecolor(scr, pix, sx, sy, w, h);
+    ok = read_truecolor(r, pix);
     if (ok < 0) {
         FreeVec(pix);
         return send_err(sock, "that screen closed while it was being captured");
@@ -1965,21 +2177,6 @@ static int shot_truecolor(int sock, struct Screen *scr,
 
     FreeVec(pix);
     return ok;
-}
-
-/* Screens are numbered front to back, so 0 is whatever is on top right now.
- * Anything further back is still capturable, which matters when a program dies
- * and leaves an empty screen in front of a perfectly healthy Workbench. */
-static struct Screen *nth_screen(UBYTE index)
-{
-    struct Screen *s;
-    UBYTE i = 0;
-
-    Forbid();
-    for (s = IntuitionBase->FirstScreen; s; s = s->NextScreen, i++)
-        if (i == index) break;
-    Permit();
-    return s;
 }
 
 /* Is this screen still open? Call with the task switcher held off.
@@ -2007,94 +2204,137 @@ static int gfx_ready(int sock)
         GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 39);
 #endif
     if (!IntuitionBase || !GfxBase)
-        return send_err(sock, "intuition.library/graphics.library unavailable");
+        return refuse(sock, "intuition.library/graphics.library unavailable");
     if (((struct Library *)GfxBase)->lib_Version < 39)
-        return send_err(sock, "screenshots need graphics.library v39+ (OS 3.0)");
+        return refuse(sock, "screenshots need graphics.library v39+ (OS 3.0)");
     return -1;   /* -1 means "fine"; 0 means an error was already sent */
 }
 
 /* Pull the optional region/screen selector off a CMD_SHOT or CMD_HASH payload
  * and clamp it to the screen. An absent or zero width/height means "out to the
- * edge", so an empty payload still reads as the whole screen. */
-static struct Screen *parse_region(int sock, const UBYTE *p, ULONG len,
-                                   UWORD *x, UWORD *y, UWORD *w, UWORD *h)
+ * edge", so an empty payload still reads as the whole screen. Returns 1, or 0
+ * having already sent an error.
+ *
+ * Screens are numbered front to back, so 0 is whatever is on top right now.
+ * Anything further back is still capturable, which matters when a program dies
+ * and leaves an empty screen in front of a perfectly healthy Workbench. */
+static int parse_region(int sock, const UBYTE *p, ULONG len, struct region *r)
 {
     struct Screen *scr;
-    UBYTE index = 0;
+    UBYTE index = len >= 9 ? p[8] : 0;
 
-    if (len >= 9) index = p[8];
-    scr = nth_screen(index);
-    if (!scr) { send_err(sock, "no such screen"); return NULL; }
+    memset(r, 0, sizeof *r);
+    Forbid();
+    for (scr = IntuitionBase->FirstScreen; scr && index; index--) scr = scr->NextScreen;
+    if (scr) {
+        r->scr = scr;
+        r->bm = scr->RastPort.BitMap;
+        r->sw = scr->Width;
+        r->sh = scr->Height;
+        r->depth = (UWORD)GetBitMapAttr(r->bm, BMA_DEPTH);
+    }
+    Permit();
+    if (!scr) return refuse(sock, "no such screen");
 
-    *x = 0; *y = 0; *w = scr->Width; *h = scr->Height;
     if (len >= 8) {
-        *x = (UWORD)((p[0] << 8) | p[1]);
-        *y = (UWORD)((p[2] << 8) | p[3]);
-        *w = (UWORD)((p[4] << 8) | p[5]);
-        *h = (UWORD)((p[6] << 8) | p[7]);
+        r->x = (UWORD)((p[0] << 8) | p[1]);
+        r->y = (UWORD)((p[2] << 8) | p[3]);
+        r->w = (UWORD)((p[4] << 8) | p[5]);
+        r->h = (UWORD)((p[6] << 8) | p[7]);
     }
-    if (*x >= scr->Width || *y >= scr->Height) {
-        send_err(sock, "region starts outside the screen");
-        return NULL;
+    if (r->x >= r->sw || r->y >= r->sh)
+        return refuse(sock, "region starts outside the screen");
+    if (!r->w || r->x + r->w > r->sw) r->w = (UWORD)(r->sw - r->x);
+    if (!r->h || r->y + r->h > r->sh) r->h = (UWORD)(r->sh - r->y);
+    return 1;
+}
+
+/* HAM and EHB screens store something other than palette indices. Only a
+ * native chipset mode can be either: an RTG mode ID is a different numbering
+ * whose bits merely happen to overlap HAM_KEY, so those are left alone. */
+static UBYTE shot_mode_flags(ULONG mid, UWORD depth)
+{
+    if (mid == (ULONG)INVALID_ID || (mid >> 16) > 0x000AUL) return 0;
+    if ((mid & HAM_KEY) && (depth == 6 || depth == 8)) return SHOTF_HAM;
+    if ((mid & EXTRAHALFBRITE_KEY) && depth == 6) return SHOTF_EHB;
+    return 0;
+}
+
+/* The screen's palette as RGB triples, and its mode flags. A few colours at a
+ * time, like the pixels. 0 if the screen has closed. */
+#define SLICE_COLORS 32
+static int read_palette(const struct region *r, UBYTE *pal, UWORD ncolors, UBYTE *flags)
+{
+    ULONG rgb[SLICE_COLORS * 3], mid = (ULONG)INVALID_ID;
+    UWORD i, k, n;
+    int open = 1;
+
+    for (i = 0; i < ncolors && open; i += n) {
+        n = (UWORD)(ncolors - i);
+        if (n > SLICE_COLORS) n = SLICE_COLORS;
+        Forbid();
+        open = same_screen(r);
+        if (open) {
+            if (!i) mid = GetVPModeID(&r->scr->ViewPort);
+            GetRGB32(r->scr->ViewPort.ColorMap, i, n, rgb);
+        }
+        Permit();
+        if (open)
+            for (k = 0; k < n * 3; k++) pal[i * 3 + k] = (UBYTE)(rgb[k] >> 24);
     }
-    if (!*w || *x + *w > scr->Width)  *w = (UWORD)(scr->Width  - *x);
-    if (!*h || *y + *h > scr->Height) *h = (UWORD)(scr->Height - *y);
-    return scr;
+    *flags = shot_mode_flags(mid, r->depth);
+    return open;
 }
 
 /* Chunky (planar, depth <= 8) capture of one rectangle. Caller FreeVec()s
  * *pix_out. Returns 0 having already sent an error, or 1 on success. */
-static int grab_chunky(int sock, struct Screen *scr,
-                       UWORD x, UWORD y, UWORD w, UWORD h,
-                       UBYTE **pix_out, UBYTE *pal, UWORD *ncolors_out)
+static int grab_chunky(int sock, const struct region *r, UBYTE **pix_out)
 {
-    struct RastPort *rp = &scr->RastPort, temprp;
+    struct RastPort temprp;
     struct BitMap *tempbm;
-    UWORD depth = (UWORD)GetBitMapAttr(rp->BitMap, BMA_DEPTH);
-    UWORD ncolors, i;
-    ULONG stride, rgb[3];
+    UWORD w = r->w, h = r->h;
+    ULONG stride;
     UBYTE *pix;
 
     /* ReadPixelArray8 wants rows padded out to a multiple of 16 pixels. */
     stride = ((ULONG)w + 15UL) & ~15UL;
     pix = (UBYTE *)AllocVec(stride * (ULONG)h, MEMF_ANY | MEMF_CLEAR);
-    if (!pix) return send_err(sock, "not enough memory for the screen buffer");
+    if (!pix) return refuse(sock, "not enough memory for the screen buffer");
 
     /* BMF_CLEAR is not optional: ReadPixelArray8 fills only as many planes
      * of the temp bitmap as the screen has, and on a screen shallower than 8
      * whatever sat in the rest came back as the high bits of every pixel. */
     tempbm = AllocBitMap(stride, 1, 8, BMF_CLEAR, NULL);
-    if (!tempbm) { FreeVec(pix); return send_err(sock, "not enough memory for the temp bitmap"); }
-
-    temprp = *rp;
-    temprp.Layer = NULL;
-    temprp.BitMap = tempbm;
+    if (!tempbm) { FreeVec(pix); return refuse(sock, "not enough memory for the temp bitmap"); }
 
     /* Both buffers exist by now, so nothing here needs to allocate — which
      * means the read can run under Forbid() and the screen cannot vanish
      * underneath it. Re-check it is still open before every slice: it may have
      * closed since it was looked up, or since the slice before. */
     {
-        struct BitMap *bm = rp->BitMap;
-        WORD sw = scr->Width, sh = scr->Height;
         UWORD row, n;
-        LONG r = 0;
+        LONG got = 0;
         int open = 1;
 
-        for (row = 0; row < h && open && r != -1; row += n) {
+        for (row = 0; row < h && open && got != -1; row += n) {
             n = slice_rows(SLICE_PIXELS, stride, (UWORD)(h - row));
             Forbid();
-            open = same_screen(scr, bm, sw, sh);
-            if (open)
-                r = ReadPixelArray8(rp, x, (UWORD)(y + row), (UWORD)(x + w - 1),
-                                    (UWORD)(y + row + n - 1),
-                                    pix + (ULONG)row * stride, &temprp);
+            open = same_screen(r);
+            if (open) {
+                temprp = r->scr->RastPort;
+                temprp.Layer = NULL;
+                temprp.BitMap = tempbm;
+                got = ReadPixelArray8(&r->scr->RastPort, r->x, (UWORD)(r->y + row),
+                                      (UWORD)(r->x + w - 1),
+                                      (UWORD)(r->y + row + n - 1),
+                                      pix + (ULONG)row * stride, &temprp);
+            }
             Permit();
         }
-        if (!open || r == -1) {
+        if (!open || got == -1) {
             FreeBitMap(tempbm);
             FreeVec(pix);
-            return send_err(sock, open ? "ReadPixelArray8() failed"
+            return refuse(sock, open ? "ReadPixelArray8() failed"
                                        : "that screen closed while it was being captured");
         }
     }
@@ -2109,30 +2349,8 @@ static int grab_chunky(int sock, struct Screen *scr,
             memmove(pix + (ULONG)row * w, pix + (ULONG)row * stride, w);
     }
 
-    ncolors = (UWORD)(1U << depth);
-    if (ncolors > 256) ncolors = 256;
-    for (i = 0; i < ncolors; i++) {
-        GetRGB32(scr->ViewPort.ColorMap, i, 1, rgb);
-        pal[i * 3 + 0] = (UBYTE)(rgb[0] >> 24);
-        pal[i * 3 + 1] = (UBYTE)(rgb[1] >> 24);
-        pal[i * 3 + 2] = (UBYTE)(rgb[2] >> 24);
-    }
-
     *pix_out = pix;
-    *ncolors_out = ncolors;
     return 1;
-}
-
-/* HAM and EHB screens store something other than palette indices. Only a
- * native chipset mode can be either: an RTG mode ID is a different numbering
- * whose bits merely happen to overlap HAM_KEY, so those are left alone. */
-static UBYTE shot_mode_flags(struct Screen *scr, UWORD depth)
-{
-    ULONG mid = GetVPModeID(&scr->ViewPort);
-    if (mid == (ULONG)INVALID_ID || (mid >> 16) > 0x000AUL) return 0;
-    if ((mid & HAM_KEY) && (depth == 6 || depth == 8)) return SHOTF_HAM;
-    if ((mid & EXTRAHALFBRITE_KEY) && depth == 6) return SHOTF_EHB;
-    return 0;
 }
 
 /* Grab a screen, or a rectangle of one. Planar screens (depth <= 8) come back
@@ -2141,35 +2359,35 @@ static UBYTE shot_mode_flags(struct Screen *scr, UWORD depth)
  * 68000. */
 static int do_shot(int sock, const UBYTE *body, ULONG len)
 {
-    struct Screen *scr;
-    UWORD x, y, w, h, depth, ncolors = 0;
+    struct region r;
+    UWORD ncolors;
     ULONG pixbytes, palbytes, total;
     UBYTE *pix = NULL, hdr[8];
     UBYTE pal[256 * 3];
     int ok = 0;
 
     if (!gfx_ready(sock)) return 0;
-    scr = parse_region(sock, body, len, &x, &y, &w, &h);
-    if (!scr) return 0;
+    if (!parse_region(sock, body, len, &r)) return 0;
+    if (r.depth > 8) return shot_truecolor(sock, &r);
+    if (!grab_chunky(sock, &r, &pix)) return 0;
 
-    depth = (UWORD)GetBitMapAttr(scr->RastPort.BitMap, BMA_DEPTH);
-    if (depth > 8)
-        return shot_truecolor(sock, scr, x, y, w, h);
+    ncolors = (UWORD)(1U << r.depth);
+    if (!read_palette(&r, pal, ncolors, &hdr[1])) {
+        FreeVec(pix);
+        return send_err(sock, "that screen closed while it was being captured");
+    }
 
-    if (!grab_chunky(sock, scr, x, y, w, h, &pix, pal, &ncolors)) return 0;
-
-    pixbytes = (ULONG)w * (ULONG)h;
+    pixbytes = (ULONG)r.w * (ULONG)r.h;
     palbytes = (ULONG)ncolors * 3UL;
 
     hdr[0] = SHOT_CHUNKY;
-    hdr[1] = shot_mode_flags(scr, depth);
-    put_be16(hdr + 2, w);
-    put_be16(hdr + 4, h);
+    put_be16(hdr + 2, r.w);
+    put_be16(hdr + 4, r.h);
     put_be16(hdr + 6, ncolors);
 
     total = 8 + palbytes + pixbytes;
     say("shot: %ldx%ld at %ld,%ld depth %ld\n",
-        (long)w, (long)h, (long)x, (long)y, (long)depth);
+        (long)r.w, (long)r.h, (long)r.x, (long)r.y, (long)r.depth);
 
     if (send_hdr(sock, ST_OK, total) &&
         send_all(sock, hdr, 8) &&
@@ -2187,34 +2405,31 @@ static int do_shot(int sock, const UBYTE *body, ULONG len)
  * the wire to compare a few hundred bytes. */
 static int do_hash(int sock, const UBYTE *body, ULONG len)
 {
-    struct Screen *scr;
-    UWORD x, y, w, h, depth, ncolors = 0;
-    UBYTE *pix = NULL, pal[256 * 3], out[4];
+    struct region r;
+    UBYTE *pix = NULL, out[4];
     ULONG i, n, sum = 2166136261UL;   /* FNV-1a */
 
     if (!gfx_ready(sock)) return 0;
-    scr = parse_region(sock, body, len, &x, &y, &w, &h);
-    if (!scr) return 0;
+    if (!parse_region(sock, body, len, &r)) return 0;
 
-    depth = (UWORD)GetBitMapAttr(scr->RastPort.BitMap, BMA_DEPTH);
-    if (depth > 8) {
-        ULONG rowbytes = (ULONG)w * 3UL;
+    if (r.depth > 8) {
+        ULONG rowbytes = (ULONG)r.w * 3UL;
         if (!CyberGfxBase)
             CyberGfxBase = OpenLibrary((STRPTR)"cybergraphics.library", 40);
         if (!CyberGfxBase)
             return send_err(sock, "truecolor screen needs cybergraphics.library v40+");
-        n = rowbytes * (ULONG)h;
+        n = rowbytes * (ULONG)r.h;
         pix = (UBYTE *)AllocVec(n, MEMF_ANY);
         if (!pix) return send_err(sock, "not enough memory for the region buffer");
-        i = (ULONG)read_truecolor(scr, pix, x, y, w, h);
+        i = (ULONG)read_truecolor(&r, pix);
         if (i != 1) {
             FreeVec(pix);
             return send_err(sock, i ? "that screen closed while it was being read"
                                     : "cybergraphics ReadPixelArray() failed");
         }
     } else {
-        if (!grab_chunky(sock, scr, x, y, w, h, &pix, pal, &ncolors)) return 0;
-        n = (ULONG)w * (ULONG)h;
+        if (!grab_chunky(sock, &r, &pix)) return 0;
+        n = (ULONG)r.w * (ULONG)r.h;
     }
 
     for (i = 0; i < n; i++) {
@@ -2224,7 +2439,7 @@ static int do_hash(int sock, const UBYTE *body, ULONG len)
     FreeVec(pix);
 
     put_be32(out, sum);
-    say("hash: %ldx%ld at %ld,%ld\n", (long)w, (long)h, (long)x, (long)y);
+    say("hash: %ldx%ld at %ld,%ld\n", (long)r.w, (long)r.h, (long)r.x, (long)r.y);
     return send_hdr(sock, ST_OK, 4) && send_all(sock, out, 4);
 }
 
@@ -2280,15 +2495,16 @@ static int do_pointer(int sock)
     UBYTE out[8];
 
     if (!gfx_ready(sock)) return 0;
-    scr = nth_screen(0);
-    if (!scr) return send_err(sock, "no screen open");
-
     Forbid();
-    put_be16(out + 0, (UWORD)scr->MouseX);
-    put_be16(out + 2, (UWORD)scr->MouseY);
-    put_be16(out + 4, (UWORD)scr->Width);
-    put_be16(out + 6, (UWORD)scr->Height);
+    scr = IntuitionBase->FirstScreen;   /* the frontmost screen */
+    if (scr) {
+        put_be16(out + 0, (UWORD)scr->MouseX);
+        put_be16(out + 2, (UWORD)scr->MouseY);
+        put_be16(out + 4, (UWORD)scr->Width);
+        put_be16(out + 6, (UWORD)scr->Height);
+    }
     Permit();
+    if (!scr) return send_err(sock, "no screen open");
 
     return send_hdr(sock, ST_OK, 8) && send_all(sock, out, 8);
 }
@@ -2813,7 +3029,8 @@ static int do_input(int sock, const UBYTE *p, ULONG len)
                 break;
             case INS_WAIT:
                 if (at + 2 > len) return send_err(sock, "SCRIPT WAIT needs ticks");
-                Delay((ULONG)((p[at] << 8) | p[at+1]));
+                if (!nap(sock, (ULONG)((p[at] << 8) | p[at+1])))
+                    return send_err(sock, "SCRIPT stopped: nobody waits for it any more");
                 at += 2;
                 break;
             default:
@@ -3365,9 +3582,13 @@ static void task_list(const char *pat, char *out, size_t outsz)
  * security boundary — the token is that.
  * ------------------------------------------------------------------ */
 
+#define LEASE_NOTELEN 48
+#define LEASE_MSGLEN (200 + 2 * LEASE_NAMELEN + LEASE_NOTELEN)  /* one notice */
+#define LEASE_TEXTLEN 3072      /* a full queue with full names and notes */
+
 struct lease_ent {
     char  name[LEASE_NAMELEN];
-    char  note[48];
+    char  note[LEASE_NOTELEN];
     UWORD prio;        /* effective priority */
     ULONG ttl;         /* seconds asked for */
     ULONG since;       /* holder: granted at; waiter: queued at (0 = preempted) */
@@ -3383,7 +3604,7 @@ static ULONG g_lease_idle  = 300;           /* holder silent this long + waiters
 static ULONG g_queue_stale = 180;           /* waiter silent this long -> dropped */
 
 #define LEASE_NOTICES 4
-static struct { char name[LEASE_NAMELEN]; char text[200]; } g_notice[LEASE_NOTICES];
+static struct { char name[LEASE_NAMELEN]; char text[LEASE_MSGLEN]; } g_notice[LEASE_NOTICES];
 static int g_notice_next;
 
 static ULONG now_secs(void)
@@ -3459,7 +3680,7 @@ static int prio_config(const char *name)
     for (f = 0; f < 2; f++) {
         BPTR fh = Open((STRPTR)files[f], MODE_OLDFILE);
         if (!fh) continue;
-        while (found < 0 && FGets(fh, (STRPTR)line, sizeof line)) {
+        while (found < 0 && FGets(fh, (STRPTR)line, sizeof line - 1)) {
             char *p = line, *q;
             int n;
             while (*p == ' ' || *p == '\t') p++;
@@ -3655,7 +3876,7 @@ static ULONG lease_status(char *out, ULONG outsz, const char *who)
 
 static int do_claim(int sock, const char *who, const UBYTE *body, ULONG len)
 {
-    char out[2048], note[48], t[12], msg[200];
+    char out[LEASE_TEXTLEN], note[LEASE_NOTELEN], t[12], msg[LEASE_MSGLEN];
     UBYTE asked, flags;
     ULONG ttl, now, n;
     UWORD prio;
@@ -3744,7 +3965,7 @@ static int do_claim(int sock, const char *who, const UBYTE *body, ULONG len)
 
 static int do_release(int sock, const char *who)
 {
-    char out[2048];
+    char out[LEASE_TEXTLEN];
     ULONG n;
     int i;
     const char *what;
@@ -3768,7 +3989,7 @@ static int do_release(int sock, const char *who)
 
 static int do_leases(int sock, const char *who)
 {
-    char out[2048];
+    char out[LEASE_TEXTLEN];
     ULONG n;
     lease_tick();
     n = lease_status(out, sizeof out, who);
@@ -3778,7 +3999,7 @@ static int do_leases(int sock, const char *who)
 /* May `who` run a command right now? If not, the refusal has gone out. */
 static int lease_gate(int sock, const char *who)
 {
-    char msg[512], notice[200];
+    char msg[300 + LEASE_MSGLEN], notice[LEASE_MSGLEN];
     ULONG now;
     int i, n = 0;
 
@@ -3977,7 +4198,7 @@ static LONG rexxhost_do(const char *line, char *res, size_t ressz)
         return 0;
     }
     if (ci_eq(verb, "LEASES")) {
-        char tmp[2048];
+        char tmp[LEASE_TEXTLEN];
         ULONG n;
         lease_tick();
         n = lease_status(tmp, sizeof tmp, NULL);
@@ -4028,8 +4249,9 @@ static void rexxhost_drain(void)
         rm->rm_Result2 = 0;
         if (rc == 0 && (rm->rm_Action & RXFF_RESULT) && res[0])
             rm->rm_Result2 = (LONG)CreateArgstring((STRPTR)res, (LONG)strlen(res));
-        ReplyMsg((struct Message *)rm);
+        /* Before the reply: cmd belongs to the sender. */
         say("arexx-port: \"%s\" rc=%ld\n", cmd ? cmd : "(null)", (long)rc);
+        ReplyMsg((struct Message *)rm);
     }
 }
 
@@ -4229,6 +4451,7 @@ static void serve(int sock, const char *client)
     UBYTE code;
     ULONG len, got;
     int authed = !g_have_token;
+    int frames = 0;
     char who[LEASE_NAMELEN];
 
     who[0] = '\0';
@@ -4237,6 +4460,9 @@ static void serve(int sock, const char *client)
 
     for (;;) {
         if (!read_frame(sock, &code, &len, body, IOBUF, &got)) break;
+        /* AUTH and AS come before the one command, once each. A client that
+         * keeps sending them would never let go of the agent. */
+        if (++frames > 4) { send_err(sock, "too many frames before the command"); break; }
 
         if (code == CMD_AUTH) {
             /* An agent with no token accepts the frame and moves on, rather
@@ -4468,7 +4694,18 @@ static void ssl_cleanup(void)
  * then run the normal request path with g_ssl set so every byte is encrypted. */
 static void serve_tls(int sock, const char *client)
 {
-    SSL *ssl = SSL_new(g_ssl_ctx);
+    SSL *ssl;
+    struct timeval tv;
+
+    /* The handshake blocks, and it comes before any token: a connection that
+     * says nothing must not be able to hold the agent. The socket timeouts
+     * cover one that stops half way, where the TCP/IP stack supports them. */
+    if (sock_readable(sock, 20) <= 0) return;
+    tv.tv_sec = 60; tv.tv_usec = 0;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (char *)&tv, sizeof tv);
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (char *)&tv, sizeof tv);
+
+    ssl = SSL_new(g_ssl_ctx);
     if (!ssl) return;
     SSL_set_fd(ssl, sock);
     if (SSL_accept(ssl) <= 0) { SSL_free(ssl); return; }
@@ -4575,18 +4812,98 @@ static int sleep_breakable(int secs)
     return 1;
 }
 
-int main(void)
+/* ------------------------------------------------------------------ *
+ * Listening ports
+ *
+ * A TCP/IP stack keeps a few places for connections nobody has accepted yet.
+ * In AmiNetXDuo 1.0.0 a place seems to stay lost when such a connection is
+ * reset; once all are gone the port answers nobody and WaitSelect never
+ * reports it again, while the agent looks perfectly healthy. So the port is
+ * opened afresh when that may have happened: after a request long enough for
+ * others to queue up behind it, and after a while without any connection.
+ * Only ever with nothing waiting, so no client in the queue is turned away.
+ * ------------------------------------------------------------------ */
+
+#define PORT_IDLE 60UL          /* seconds without a connection */
+#define PORT_LONG 2UL           /* seconds that make a request a long one */
+
+struct listener {
+    int fd;                     /* -1 = not open */
+    int port;
+    int suspect;                /* a long request ran since it was opened */
+    int refused;                /* accept() failures in a row */
+    ULONG since;                /* opened, or last connection */
+};
+
+/* 1 = open. Otherwise 0, and *step names the call that failed. */
+static int port_open(struct listener *l, const char **step)
+{
+    struct sockaddr_in sa;
+    LONG one = 1;
+
+    l->suspect = 0;
+    l->refused = 0;
+    l->since = now_secs();
+    *step = "socket";
+    l->fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (l->fd < 0) { l->fd = -1; return 0; }
+    setsockopt(l->fd, SOL_SOCKET, SO_REUSEADDR, (char *)&one, sizeof one);
+    /* A connection can vanish between WaitSelect and accept(), which would
+     * then wait for the next one with everything else standing still. */
+    IoctlSocket(l->fd, FIONBIO, (char *)&one);
+
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((unsigned short)l->port);
+    sa.sin_addr.s_addr = INADDR_ANY;
+    *step = "bind";
+    if (bind(l->fd, (struct sockaddr *)&sa, sizeof sa) >= 0) {
+        *step = "listen";
+        if (listen(l->fd, 2) >= 0) return 1;
+    }
+    CloseSocket(l->fd);
+    l->fd = -1;
+    return 0;
+}
+
+/* Called when WaitSelect found nothing waiting. A port that will not open is
+ * tried again the next time round. */
+static void port_tick(struct listener *l)
+{
+    const char *step;
+    if (!l->port) return;
+    if (l->fd >= 0) {
+        if (!l->suspect && age(now_secs(), l->since) < PORT_IDLE) return;
+        CloseSocket(l->fd);
+        l->fd = -1;
+    }
+    if (!port_open(l, &step)) say("port %d: %s() failed, trying again\n", l->port, step);
+}
+
+/* A connection, or -1. `block` is what the new socket should do; whether it
+ * inherits that from the listener differs between stacks. */
+static int port_accept(struct listener *l, struct sockaddr_in *ca, int block)
+{
+    socklen_t calen = sizeof *ca;
+    LONG nb = !block;
+    int cs = accept(l->fd, (struct sockaddr *)ca, &calen);
+    if (cs < 0) return -1;
+    l->since = now_secs();
+    IoctlSocket(cs, FIONBIO, (char *)&nb);
+    return cs;
+}
+
+static __attribute__((noinline)) int agent_main(void)
 {
     struct RDArgs *rda;
     struct args a;
-    int listener = -1, port = 7846;
-    struct sockaddr_in sa;
-    int one = 1;
+    static struct listener ports[2] = { { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 } };  /* plain, TLS */
+    const char *step;
+    int port = 7846;
+    int i;
     int rc = RETURN_OK;
     int tlsport = 0;
-#ifdef AMIAGENT_SSL
-    int tls_listener = -1;
-#else
+#ifndef AMIAGENT_SSL
     (void)tlsport;
 #endif
     struct Process *self = (struct Process *)FindTask(NULL);
@@ -4683,22 +5000,10 @@ int main(void)
         rc = RETURN_FAIL; goto out;
     }
 
-    listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0) { fail("amiagent: socket() failed"); rc = RETURN_FAIL; goto out; }
-
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (char *)&one, sizeof one);
-
-    memset(&sa, 0, sizeof sa);
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons((unsigned short)port);
-    sa.sin_addr.s_addr = INADDR_ANY;
-
-    if (bind(listener, (struct sockaddr *)&sa, sizeof sa) < 0) {
-        fail("amiagent: cannot bind port %d (already in use?)", port);
-        rc = RETURN_FAIL; goto out;
-    }
-    if (listen(listener, 2) < 0) {
-        fail("amiagent: listen() failed");
+    ports[0].port = port;
+    if (!port_open(&ports[0], &step)) {
+        if (!strcmp(step, "bind")) fail("amiagent: cannot bind port %d (already in use?)", port);
+        else fail(!strcmp(step, "socket") ? "amiagent: socket() failed" : "amiagent: listen() failed");
         rc = RETURN_FAIL; goto out;
     }
 
@@ -4744,22 +5049,14 @@ int main(void)
      * binary — otherwise stay plain-only, which is exactly the intended
      * behaviour on machines without AmiSSL. */
     if (ssl_init("PROGDIR:amiagent.pem")) {
-        struct sockaddr_in ta;
-        tls_listener = socket(AF_INET, SOCK_STREAM, 0);
-        if (tls_listener >= 0) {
-            setsockopt(tls_listener, SOL_SOCKET, SO_REUSEADDR, (char *)&one, sizeof one);
-            memset(&ta, 0, sizeof ta);
-            ta.sin_family = AF_INET;
-            ta.sin_port = htons((unsigned short)tlsport);
-            ta.sin_addr.s_addr = INADDR_ANY;
-            if (bind(tls_listener, (struct sockaddr *)&ta, sizeof ta) < 0 ||
-                listen(tls_listener, 2) < 0) {
-                CloseSocket(tls_listener); tls_listener = -1;
-            }
-        }
-        if (tls_listener >= 0)
+        ports[1].port = tlsport;
+        if (port_open(&ports[1], &step))
             note("amiagent %s: TLS on port %d (AmiSSL)\n", AMIAGENT_VERSION, tlsport);
-        else { note("amiagent: TLS port %d unavailable; plain only\n", tlsport); ssl_cleanup(); }
+        else {
+            ports[1].port = 0;
+            note("amiagent: TLS port %d unavailable; plain only\n", tlsport);
+            ssl_cleanup();
+        }
     } else {
         note("amiagent: TLS off (no AmiSSL or no PROGDIR:amiagent.pem); plain only\n");
         ssl_cleanup();
@@ -4768,8 +5065,7 @@ int main(void)
 
     for (;;) {
         struct sockaddr_in ca;
-        socklen_t calen;
-        int cs, maxfd = listener;
+        int cs, maxfd = -1;
         fd_set rd;
         struct timeval tv;
         ULONG portsig = g_rexxhost ? (1UL << g_rexxhost->mp_SigBit) : 0;
@@ -4777,14 +5073,15 @@ int main(void)
         ULONG sigs = SIGBREAKF_CTRL_C | portsig | cxsig;
         long n;
 
+        jobs_tidy();
+        rexxleft_reap();
+
         FD_ZERO(&rd);
-        FD_SET(listener, &rd);
-#ifdef AMIAGENT_SSL
-        if (tls_listener >= 0) {
-            FD_SET(tls_listener, &rd);
-            if (tls_listener > maxfd) maxfd = tls_listener;
+        for (i = 0; i < 2; i++) {
+            if (ports[i].fd < 0) continue;
+            FD_SET(ports[i].fd, &rd);
+            if (ports[i].fd > maxfd) maxfd = ports[i].fd;
         }
-#endif
         /* A finite wait rather than forever: the tick is what lets the status
          * board notice a background command finishing while no client is
          * around. Two seconds of granularity costs nothing. */
@@ -4795,29 +5092,49 @@ int main(void)
         if (portsig && (sigs & portsig)) rexxhost_drain();
         if (cxsig && (sigs & cxsig)) cx_drain();
         if (g_stop) { note("amiagent: stopping (ARexx QUIT or Exchange Remove).\n"); break; }
-        if (n <= 0) { board_poll_job(); lease_tick(); continue; }
+        if (n <= 0) {
+            board_poll_job();
+            lease_tick();
+            /* A signal ends the wait too, without a word about the ports. */
+            if (n == 0 && !(sigs & (portsig | cxsig)))
+                for (i = 0; i < 2; i++) port_tick(&ports[i]);
+            /* An error with no signal behind it is the stack in trouble, or
+             * gone. Coming straight back would keep the processor for
+             * nothing, and the ports are no good any more either way. */
+            if (n < 0 && !sigs) {
+                Delay(TICKS_PER_SECOND);
+                for (i = 0; i < 2; i++) { ports[i].suspect = 1; port_tick(&ports[i]); }
+            }
+            continue;
+        }
 
-        if (FD_ISSET(listener, &rd)) {
-            calen = sizeof ca;
-            cs = accept(listener, (struct sockaddr *)&ca, &calen);
-            if (cs >= 0) {
-                /* Plaintext only; AmiSSL needs a blocking socket. */
-                LONG nb = 1;
-                IoctlSocket(cs, FIONBIO, (char *)&nb);
-                serve(cs, (const char *)Inet_NtoA(ca.sin_addr.s_addr));
-                CloseSocket(cs);
+        for (i = 0; i < 2; i++) {
+            ULONG began;
+            if (ports[i].fd < 0 || !FD_ISSET(ports[i].fd, &rd)) continue;
+            cs = port_accept(&ports[i], &ca, i == 1);   /* AmiSSL wants it blocking */
+            if (cs < 0) {
+                /* Reported and then not there: once is a client that changed
+                 * its mind. Again and again is a port to open afresh, and a
+                 * moment's rest so the loop cannot run hot meanwhile. */
+                if (++ports[i].refused >= 3) {
+                    ports[i].refused = 0;
+                    ports[i].suspect = 1;
+                    Delay(TICKS_PER_SECOND / 2);
+                    port_tick(&ports[i]);
+                }
+                continue;
             }
-        }
+            ports[i].refused = 0;
+            began = now_secs();
 #ifdef AMIAGENT_SSL
-        if (tls_listener >= 0 && FD_ISSET(tls_listener, &rd)) {
-            calen = sizeof ca;
-            cs = accept(tls_listener, (struct sockaddr *)&ca, &calen);
-            if (cs >= 0) {
-                serve_tls(cs, (const char *)Inet_NtoA(ca.sin_addr.s_addr));
-                CloseSocket(cs);
-            }
-        }
+            if (i == 1) serve_tls(cs, (const char *)Inet_NtoA(ca.sin_addr.s_addr));
+            else
 #endif
+            serve(cs, (const char *)Inet_NtoA(ca.sin_addr.s_addr));
+            CloseSocket(cs);
+            if (age(now_secs(), began) >= PORT_LONG)
+                ports[0].suspect = ports[1].suspect = 1;
+        }
     }
 
     board_close();
@@ -4825,12 +5142,13 @@ int main(void)
 out:
     load_stop();
     cx_close();
+    rexxleft_close();       /* before the library base goes */
     rexxhost_close();
     input_close();
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
-    if (listener >= 0) CloseSocket(listener);
+    for (i = 0; i < 2; i++)
+        if (ports[i].fd >= 0) CloseSocket(ports[i].fd);
 #ifdef AMIAGENT_SSL
-    if (tls_listener >= 0) CloseSocket(tls_listener);
     ssl_cleanup();                       /* no-op if TLS never came up */
 #endif
     if (SocketBase) CloseLibrary(SocketBase);
@@ -4842,4 +5160,36 @@ out:
     self->pr_WindowPtr = oldwinptr;
     jobs_wait_all();
     return rc;
+}
+
+/* A Shell gives a program 4 KB of stack unless told otherwise, and that is not
+ * enough: the ARexx host with a list of leases to print goes past it, and on
+ * AmigaOS that overwrites whatever lies below without a word. So bring our own,
+ * however we were started. Everything here is static because the compiler may
+ * address locals through the stack pointer, which moves. */
+#ifdef AMIAGENT_SSL
+#define AGENT_STACK 65536UL     /* TLS handshakes go deep */
+#else
+#define AGENT_STACK 32768UL
+#endif
+static struct StackSwapStruct g_stackswap;
+static UBYTE *g_stack;
+static int g_exitcode;
+
+int main(void)
+{
+    g_stack = (UBYTE *)AllocMem(AGENT_STACK, MEMF_PUBLIC);
+    if (!g_stack) {
+        g_wbs = _WBenchMsg;
+        fail("amiagent: not enough memory for the stack");
+        return RETURN_FAIL;
+    }
+    g_stackswap.stk_Lower = g_stack;
+    g_stackswap.stk_Upper = (ULONG)(g_stack + AGENT_STACK);
+    g_stackswap.stk_Pointer = g_stack + AGENT_STACK;
+    StackSwap(&g_stackswap);
+    g_exitcode = agent_main();
+    StackSwap(&g_stackswap);
+    FreeMem(g_stack, AGENT_STACK);
+    return g_exitcode;
 }

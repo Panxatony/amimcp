@@ -85,6 +85,22 @@ reply is the ARexx primary return code as a `u32`, then the RESULT string
 running on the Amiga (the `REXX` port / RexxMast); otherwise the agent answers
 `ST_ERR`. Because the program can `ADDRESS` any application's ARexx port, this
 is how the fleet drives ARexx-aware apps (editors, DOpus, comms, players).
+There is no deadline in the request: a program that never ends keeps the agent
+busy for as long as the client waits. From 0.18.1, closing the connection is
+what gives up on it; the program is left running and the agent answers again
+within a couple of seconds. Up to 8 can be left behind like that.
+
+**Waiting ends when the client hangs up** (from 0.18.1). That holds for
+`AREXX`, for `EXEC` before its deadline, and for a `WAIT` inside an `INPUT`
+`SCRIPT`: the agent looks at the connection about once a second, and a closed
+one means nobody wants the answer. The work itself is not undone, the agent is
+just free for the next client. So a client must keep its connection open, and
+send nothing more on it, until the answer has arrived.
+
+**A request has to arrive in reasonable time** (from 0.18.1): 30 seconds, plus
+one second for every 512 bytes of body, and never more than 60 seconds without
+a byte. A slower one is dropped unanswered. `AUTH` and `AS` come once each
+before the command; a fifth frame on one connection is refused.
 
 `REXXPORTS` returns the Amiga's public message-port names (one per line) — the
 ports `AREXX` can `ADDRESS`, so a caller can discover what is scriptable right
@@ -286,7 +302,8 @@ offset  size  field                       (response)
 **The command does not run on the accept loop's process.** A child process runs
 it while the agent waits with the deadline. If the deadline passes, the agent
 answers `ERR` saying the command is still running, goes back to accepting
-connections, and leaves it running.
+connections, and leaves it running. A client that closes the connection before
+the deadline gets the same treatment at once (from 0.18.1).
 
 That structure is the whole point: up to 0.2.0 the command ran inline, so a
 single program waiting for input nobody would give it parked the agent forever,
@@ -294,8 +311,10 @@ recoverable only by Ctrl-C at the physical machine. Now `PING`, `INFO`, `GET`,
 `LIST`, `SHOT` and `INPUT` all keep working while a command is stuck. Only a
 second `EXEC` is refused, with a message naming the command that is blocking it.
 
-A finished-but-unreported job is reaped on the next `EXEC`, so a client that
-gave up and reconnected does not leak the temp files.
+The output of a command that outlived its deadline stays in its temp file
+(`T:amiagent-<task>-<n>.out`), where a client can `GET` it once the command has
+ended. It goes with the next `EXEC`, and from 0.18.1 five minutes after the
+command's end at the latest, because `T:` is usually RAM.
 
 Captured with `SystemTags(SYS_Input, …, SYS_Output, …)`, plus `SYS_Error` where
 the OS has it — that tag arrived in `dos.library` v47 (AmigaOS 3.2), so on 3.2
@@ -519,6 +538,9 @@ One op byte, then that op's fields:
 
 `SCRIPT` sub-events use the op numbers above plus `9 WAIT` (`ticks`, u16, 1/50 s
 each): `MOVE`, `BUTTON`, `KEY`, `RMOVE`, `HOME`, `WAIT`.
+
+A `WAIT` ends early when the client closes the connection, and what is left of
+the list is then not run (from 0.18.1).
 
 The whole list runs inside one request, so the gaps between events are the
 Amiga's own ticks rather than however long a TCP round trip happened to take.

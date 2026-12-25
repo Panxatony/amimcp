@@ -222,6 +222,6 @@
 #define SHOTF_HAM 0x01  /* HAM6 (depth 6) or HAM8 (depth 8): decode on the Mac */
 #define SHOTF_EHB 0x02  /* Extra Half-Brite: colours 32-63 are 0-31 halved */
 
-#define AMIAGENT_VERSION "0.18.0"
+#define AMIAGENT_VERSION "0.18.1"
 
 #endif /* AMIMCP_PROTO_H */
