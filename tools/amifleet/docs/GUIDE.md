@@ -226,6 +226,12 @@ that it was the whole frame, and how long it took. A small palette screen is ins
 a whole 1920×1080 truecolour RTG desktop is several megabytes and takes a few seconds
 on a real 68060, which is normal.
 
+While a file is uploaded to the same Amiga, the agent is busy with it: it serves one
+request at a time. The view then says so at the bottom. Picture and typing follow in
+steps, between two pieces of the upload, and nothing you type is lost. The upload
+sends smaller pieces for as long as a live view of that Amiga is open, so it takes a
+little longer.
+
 - **Click** anywhere to click there on the Amiga (left/right/middle mouse).
 - **Drag** windows, icons and scrollbars as usual.
 - **Amiga menus** open as on the Amiga: hold the right mouse button (or Ctrl and the
@@ -283,6 +289,7 @@ Network** permission — allow it, or the app can't see your Amigas.
 | Orange bar "Tokens: Keychain: …" | macOS refused access to the saved tokens. Unlock the keychain or allow access, then restart amifleet. |
 | **Scan** finds nothing | Your Mac's firewall may block it, or the Amigas are on a different subnet than the Mac — use **Add a machine…** with the exact IP. |
 | Live screen is slow / multi-second frames | Expected for a large RTG desktop over a ~1 MB/s link when much of the screen changes. Use **Pause** when you don't need updates; a smaller screen mode captures far faster. |
+| Live screen stands still, "Upload running" at the bottom | A file is going to that Amiga. Keys and picture come through between its pieces; wait for the upload, nothing is lost. |
 | Live screen says "capture failed" | The agent is older than 0.5.0, or the screen mode can't be captured (needs OS 3.0+; colour needs `cybergraphics.library`). |
 | Clicks in a game do nothing | That program tracks the mouse directly and can't be driven remotely (see §7). |
 

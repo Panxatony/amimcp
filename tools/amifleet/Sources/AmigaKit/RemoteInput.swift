@@ -84,7 +84,7 @@ public struct MouseDriver: Sendable {
 /// one is under way goes out together, with intermediate moves dropped.
 @MainActor
 public final class InputQueue {
-    enum Item: Equatable { case events([InputEvent]), text(String) }
+    enum Item: Equatable, Sendable { case events([InputEvent]), text(String) }
 
     private var pending: [Item] = []
     private var worker: Task<Void, Never>?
@@ -141,9 +141,14 @@ public final class InputQueue {
     }
 
     private func deliver(_ item: Item) async throws {
-        switch item {
-        case .events(let events): try await client.inputScript(events)
-        case .text(let text): try await client.type(text)
+        // While an upload runs, wait here for a gap in it: a request sent now
+        // would wait at the Amiga until it times out, and the key would be lost.
+        let client = client
+        try await Lane.of(client).turn {
+            switch item {
+            case .events(let events): try await client.inputScript(events)
+            case .text(let text): try await client.type(text)
+            }
         }
     }
 

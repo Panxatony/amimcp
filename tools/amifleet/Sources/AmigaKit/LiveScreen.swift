@@ -141,8 +141,13 @@ public actor LiveScreen {
     private var perRequest = Double.infinity, wholeHash = 0.0, wholeShot = 0.0
 
     public init(client: AmigaClient) {
-        self.init(hash: { try await client.regionHash(screen: $0, rows: $1) },
-                  shot: { try await client.rawShot(screen: $0, rows: $1) },
+        // Through the lane: while an upload runs, a look waits for a gap in it.
+        self.init(hash: { screen, rows in
+                      try await Lane.of(client).turn { try await client.regionHash(screen: screen, rows: rows) }
+                  },
+                  shot: { screen, rows in
+                      try await Lane.of(client).turn { try await client.rawShot(screen: screen, rows: rows) }
+                  },
                   now: { ProcessInfo.processInfo.systemUptime })
     }
 

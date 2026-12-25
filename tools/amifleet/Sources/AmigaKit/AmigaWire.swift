@@ -507,6 +507,20 @@ extension AmigaClient {
     /// `progress` is called with 0…1 as parts land.
     public func sendFile(_ path: String, _ data: Data, chunk: Int = 8 * 1024 * 1024,
                          progress: (@Sendable (Double) -> Void)? = nil) async throws {
+        // A live view of this Amiga takes its turns between the pieces.
+        let lane = await Lane.of(self)
+        await lane.began()
+        do {
+            try await sendPieces(path, data, chunk: chunk, progress: progress)
+            await lane.ended()
+        } catch {
+            await lane.ended()
+            throw error
+        }
+    }
+
+    private func sendPieces(_ path: String, _ data: Data, chunk: Int,
+                            progress: (@Sendable (Double) -> Void)?) async throws {
         if data.count > Self.uploadChunk,
            try await uploadRanges(path, data, progress: progress) { return }
         if data.count <= chunk {
@@ -522,6 +536,7 @@ extension AmigaClient {
             try await putFile(part, data.subdata(in: lo..<hi), timeout: 300)
             parts.append(part)
             progress?(Double(i + 1) / Double(n + 1))       // leave a slice for Join
+            await Lane.of(self).breathe()
         }
         let quoted = parts.map { "\"\($0)\"" }.joined(separator: " ")
         let (rc, out) = try await exec("Join \(quoted) AS \"\(path)\"", deadline: 180)

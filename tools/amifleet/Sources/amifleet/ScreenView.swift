@@ -30,6 +30,8 @@ final class ScreenSession: ObservableObject {
     var viewOnly: Bool { (viewed?.index ?? 0) != 0 }
 
     private let client: AmigaClient
+    /// Shared with uploads to the same Amiga, which let this view in between.
+    let lane: Lane
     private let input: InputQueue
     private var mouse = MouseDriver()
     private var loop: Task<Void, Never>?
@@ -45,6 +47,7 @@ final class ScreenSession: ObservableObject {
 
     init(client: AmigaClient) {
         self.client = client
+        lane = Lane.of(client)
         live = LiveScreen(client: client)
         input = InputQueue(client: client)
         input.onSent = { [weak self] error in
@@ -60,12 +63,17 @@ final class ScreenSession: ObservableObject {
 
     func start() {
         guard loop == nil else { return }
+        lane.watch()
         loop = Task { [weak self] in
             await self?.run()
         }
     }
 
-    func stop() { release(); loop?.cancel(); loop = nil }
+    func stop() {
+        release()
+        if loop != nil { lane.unwatch() }
+        loop?.cancel(); loop = nil
+    }
 
     /// Force the next heartbeat to pull a fresh frame (after an inspector action).
     func forceRefresh() { fresh = true }
@@ -158,7 +166,8 @@ final class ScreenSession: ObservableObject {
     }
 
     private func refreshScreens() async {
-        guard let list = try? await client.screens() else { return }
+        let client = client
+        guard let list = try? await lane.turn({ try await client.screens() }) else { return }
         // The strips of a screen don't tell that another one is taller.
         if viewed == nil, let a = screens.first, let b = list.first, (a.width, a.height) != (b.width, b.height) { fresh = true }
         if screens != list { screens = list }
@@ -269,6 +278,7 @@ struct ScreenView: View {
                             .frame(width: fitted.width, height: fitted.height)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
+                    .overlay(alignment: .bottom) { UploadHint(lane: session.lane) }
                     .overlay(alignment: .top) {
                         if session.viewOnly {
                             Text(t("View only: the Amiga takes input on its front screen", "Nur Ansicht: Eingaben nimmt der Amiga nur auf dem vordersten Bildschirm an"))
@@ -320,6 +330,25 @@ struct ScreenView: View {
         }
         let scale = min(container.width / s.width, container.height / s.height)
         return CGSize(width: s.width * scale, height: s.height * scale)
+    }
+}
+
+/// Says why the picture stands: an upload has the Amiga, and this view gets
+/// its turn only between two pieces of it.
+private struct UploadHint: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    @ObservedObject var lane: Lane
+
+    var body: some View {
+        if lane.uploading {
+            Text(t("Upload running: picture and typing follow in steps, nothing is lost",
+                   "Upload läuft: Bild und Eingaben folgen in Schüben, es geht nichts verloren"))
+                .font(theme.font(11)).foregroundColor(.white)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(theme.toast).padding(8)
+                .allowsHitTesting(false)
+        }
     }
 }
 

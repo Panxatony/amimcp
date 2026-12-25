@@ -207,6 +207,8 @@ extension AmigaClient {
 
     /// 1 MiB, like the Python client: larger pieces stalled on slow NICs.
     public static let uploadChunk = 1 << 20
+    /// The piece while a live view of the same Amiga is open.
+    public static let watchedChunk = 1 << 18
 
     /// Write `data` at `offset`; checks position and checksum. Returns the file size.
     @discardableResult
@@ -236,10 +238,13 @@ extension AmigaClient {
         } catch AmigaWireError.refused(let msg) where msg.contains("unknown command") {
             return false
         }
-        var size = 0
-        for offset in stride(from: 0, to: data.count, by: Self.uploadChunk) {
+        let lane = await Lane.of(self)
+        var size = 0, offset = 0
+        while offset < data.count {
+            // Smaller pieces while a live view is open: it gets its turn after each.
+            let step = await lane.watchers > 0 ? Self.watchedChunk : Self.uploadChunk
             let lo = data.startIndex + offset
-            let piece = data.subdata(in: lo..<min(lo + Self.uploadChunk, data.endIndex))
+            let piece = data.subdata(in: lo..<min(lo + step, data.endIndex))
             // Each piece names its own offset, so sending one again is harmless.
             for attempt in 1... {
                 do {
@@ -250,7 +255,9 @@ extension AmigaClient {
                     try await Task.sleep(nanoseconds: 2_000_000_000)
                 }
             }
-            progress?(Double(offset + piece.count) / Double(data.count))
+            offset += piece.count
+            progress?(Double(offset) / Double(data.count))
+            if offset < data.count { await lane.breathe() }
         }
         guard size == data.count else {
             throw AmigaWireError.refused(Language.t("\(path) is \(size) bytes on the Amiga, expected \(data.count)",

@@ -36,6 +36,8 @@ In English and German.
   Universal: works on any screen, even a Guru. A whole 1080p RTG frame is a
   multi-megabyte, multi-second fetch on a real 68060; the header shows the fetch
   time so slowness is visible, not mysterious.
+  During an upload to the same Amiga, picture and input take their turns
+  between its pieces, so that no key is lost, and the view says that an upload is running.
 - **Files** — browse the drives, copy files both ways and edit text files such as `S:Startup-Sequence`,
   with a backup copy and a check of what was written; follow a log as it grows. Deleting asks first,
   and a name too long for the older file systems is caught before it is cut off.
