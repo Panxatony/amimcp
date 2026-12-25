@@ -18,7 +18,7 @@ struct AmifleetApp: App {
                 .themedWindow()
         }
         .defaultSize(width: 720, height: 420)
-        .commands { ThemeCommands(); TextEditingCommands() }
+        .commands { ThemeCommands(); TextEditingCommands(); FleetCommands() }
 
         Settings { SettingsView().themedWindow() }
 
@@ -125,13 +125,41 @@ struct AmifleetApp: App {
     }
 }
 
+/// What the menu bar offers besides the windows' own buttons.
+struct FleetCommands: Commands {
+    @Environment(\.language) private var t
+    @Environment(\.openWindow) private var openWindow
+    static let guide = URL(string: "https://github.com/Panxatony/amimcp/blob/master/tools/amifleet/docs/GUIDE.md")!
+
+    var body: some Commands {
+        // Instead of "New Window": the windows here belong to a machine.
+        CommandGroup(replacing: .newItem) {
+            Button(Language.t("Add Machine…", "Rechner hinzufügen…")) {
+                openWindow(id: "fleet")
+                // A board that was closed has to appear before it can listen.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    NotificationCenter.default.post(name: .addMachine, object: nil)
+                }
+            }
+            .keyboardShortcut("n")
+        }
+        CommandGroup(replacing: .help) {
+            Button(Language.t("amifleet Guide", "Anleitung zu amifleet")) { NSWorkspace.shared.open(Self.guide) }
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard sender.windows.contains(where: { $0.isVisible && $0.isDocumentEdited }) else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = Language.t("Quit without saving your changes?", "Beenden, ohne die Änderungen zu sichern?")
+        let open = sender.windows.filter { $0.isVisible && $0.isDocumentEdited }.map(\.title)
+        alert.informativeText = Language.t(
+            "What you changed in \(open.joined(separator: ", ")) has not been saved to the Amiga and will be lost.",
+            "Die Änderungen in \(open.joined(separator: ", ")) sind nicht auf dem Amiga gesichert und gehen verloren.")
         alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
-        alert.addButton(withTitle: Language.t("Quit", "Beenden"))
+        alert.addButton(withTitle: Language.t("Quit", "Beenden")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 

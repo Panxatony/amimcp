@@ -30,7 +30,9 @@ struct FleetView: View {
                 Button(fleet.scanning ? t("Scanning…", "Suche läuft…") : t("Scan LAN", "LAN durchsuchen")) { scanSheet = true }
                     .themedButton().disabled(fleet.scanning)
                 Button(t("Add…", "Hinzufügen…")) { addingNew = true }.themedButton()
+                    .help(t("Add a machine (⌘N)", "Rechner hinzufügen (⌘N)"))
                 Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow() }.themedButton()
+                    .keyboardShortcut("r").help(t("Ask every machine now (⌘R)", "Alle Rechner jetzt abfragen (⌘R)"))
             }
             .padding(8)
             .titleBar()
@@ -82,6 +84,7 @@ struct FleetView: View {
         .background(theme.background)
         .navigationTitle(t("amifleet — Amiga fleet", "amifleet — Amiga-Flotte"))
         .sheet(isPresented: $addingNew) { MachineSheet(existing: nil) }
+        .onReceive(NotificationCenter.default.publisher(for: .addMachine)) { _ in addingNew = true }
         .sheet(item: $editing) { m in MachineSheet(existing: m) }
         .sheet(isPresented: $scanSheet) { ScanSheet() }
         .alert(t("Restart \(rebooting?.name ?? "")?", "\(rebooting?.name ?? "") neu starten?"),
@@ -333,7 +336,7 @@ struct MachineSheet: View {
                 GridRow { Text("Name").font(theme.font()); TextField("A1200", text: $name).themedField() }
                 GridRow { Text("Host").font(theme.font()); TextField("192.168.0.x", text: $host).themedField() }
                 GridRow { Text("Port").font(theme.font()); TextField("7846", text: $port).themedField() }
-                GridRow { Text("Token").font(theme.font()); TextField(t("your agent's token", "Token deines Agenten"), text: $token).themedField() }
+                GridRow { Text("Token").font(theme.font()); TokenField(text: $token) }
             }
             Text(LocalizedStringKey(t("The token is whatever you passed to `amiagent TOKEN=…`. Leave blank only if the agent runs open.",
                                       "Das Token ist der Wert aus `amiagent TOKEN=…`. Nur leer lassen, wenn der Agent ohne Token läuft.")))
@@ -341,7 +344,7 @@ struct MachineSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button(t("Cancel", "Abbrechen")) { dismiss() }.themedButton()
+                Button(t("Cancel", "Abbrechen")) { dismiss() }.themedButton().keyboardShortcut(.cancelAction)
                 Button(existing == nil ? t("Add", "Hinzufügen") : t("Save", "Sichern")) {
                     let m = Machine(id: existing?.id ?? UUID(),
                                     name: name.isEmpty ? host : name, host: host,
@@ -349,7 +352,7 @@ struct MachineSheet: View {
                     if existing == nil { fleet.add(m) } else { fleet.update(m) }
                     dismiss()
                 }
-                .themedButton()
+                .themedButton().keyboardShortcut(.defaultAction)
                 .disabled(host.isEmpty)
             }
         }
@@ -383,18 +386,43 @@ struct ScanSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text("Token").font(theme.font())
-                TextField(t("your agent's token", "Token deines Agenten"), text: $token).themedField()
+                TokenField(text: $token)
             }
             HStack {
                 Spacer()
-                Button(t("Cancel", "Abbrechen")) { dismiss() }.themedButton()
+                Button(t("Cancel", "Abbrechen")) { dismiss() }.themedButton().keyboardShortcut(.cancelAction)
                 Button(t("Scan", "Suchen")) { fleet.scan(token: token); dismiss() }.themedButton()
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
         .frame(width: 420)
         .background(theme.background)
     }
+}
+
+/// A token is a secret: hidden unless asked for.
+struct TokenField: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    @Binding var text: String
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                if shown { TextField(t("your agent's token", "Token deines Agenten"), text: $text) }
+                else { SecureField(t("your agent's token", "Token deines Agenten"), text: $text) }
+            }
+            .themedField()
+            Toggle(t("Show", "Anzeigen"), isOn: $shown).toggleStyle(.checkbox).font(theme.font(11))
+        }
+    }
+}
+
+extension Notification.Name {
+    /// File ▸ Add Machine…, from the menu bar.
+    static let addMachine = Notification.Name("amifleet.addMachine")
 }
 
 /// CPU load over the last five minutes, the present at the right edge.

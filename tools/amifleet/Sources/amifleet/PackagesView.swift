@@ -15,6 +15,7 @@ struct PackagesView: View {
     @State private var files: [String: [String]] = [:]
     @State private var open: Set<String> = []
     @State private var filter = ""
+    @FocusState private var filtering: Bool
     @State private var drawer = ""
     @State private var note = ""
     @State private var failed = false
@@ -37,8 +38,10 @@ struct PackagesView: View {
                     .font(theme.font(12)).bold().titleText()
                 Spacer()
                 TextField(t("Filter", "Filtern"), text: $filter).themedField().frame(width: 130)
+                    .focused($filtering)
+                    .background(Button("") { filtering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
                 Button(t("Check for updates", "Updates prüfen")) { Task { await check() } }.themedButton().disabled(busy || list == nil)
-                Button(busy ? "…" : t("Refresh", "Aktualisieren")) { Task { await load() } }.themedButton().disabled(busy)
+                Button(busy ? "…" : t("Refresh", "Aktualisieren")) { Task { await load() } }.themedButton().disabled(busy).keyboardShortcut("r")
             }
             .padding(8)
             .titleBar()

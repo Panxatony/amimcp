@@ -10,6 +10,7 @@ struct TasksView: View {
 
     @State private var list = AmigaTaskList()
     @State private var filter = ""
+    @FocusState private var filtering: Bool
     @State private var note = ""
     @State private var failed = false
     @State private var busy = false
@@ -23,7 +24,9 @@ struct TasksView: View {
                 Text(t("\(list.tasks.count) tasks", "\(list.tasks.count) Tasks")).font(theme.font(12)).bold().titleText()
                 Spacer()
                 TextField(t("Filter", "Filtern"), text: $filter).themedField().frame(width: 150)
-                Button(busy ? "…" : t("Refresh", "Aktualisieren")) { Task { await load() } }.themedButton().disabled(busy)
+                    .focused($filtering)
+                    .background(Button("") { filtering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
+                Button(busy ? "…" : t("Refresh", "Aktualisieren")) { Task { await load() } }.themedButton().disabled(busy).keyboardShortcut("r")
             }
             .padding(8)
             .titleBar()

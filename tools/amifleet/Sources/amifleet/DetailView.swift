@@ -39,7 +39,7 @@ struct DetailView: View {
             Button("Tasks") { openWindow(id: "tasks", value: machine.id) }
                 .themedButton().disabled(!status.online)
                 .help(t("Running tasks and their priorities", "Laufende Tasks und ihre Prioritäten"))
-            Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow(); Task { await loadDrives() } }.themedButton()
+            Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow(); Task { await loadDrives() } }.themedButton().keyboardShortcut("r")
         }
         .padding(8)
         .titleBar(active: status.online)

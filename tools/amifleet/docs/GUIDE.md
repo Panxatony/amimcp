@@ -105,6 +105,12 @@ Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
 **VNC** and **ARexx**. **Refresh**
 in the toolbar re-polls everything now.
 
+From the keyboard: **⌘N** adds a machine, **⌘R** refreshes the board, the report, the
+task list, the packages and the boot sequence, **⌘F** jumps to the filter in Tasks and
+Packages, **⌘S** saves in the editor and the ARexx window. In the dialogs Return
+confirms and Esc cancels. **Help ▸ amifleet Guide** opens this guide. The token field
+hides what you type; tick **Show** to check it.
+
 **VNC** starts AmiVNC on the Amiga with a password that amifleet makes up for that
 Amiga and keeps in the keychain. AmiVNC goes on running after you close the window.
 Files dropped on the VNC picture go to the drawer under the pointer, and amifleet

@@ -27,7 +27,7 @@ struct BootView: View {
                 Spacer()
                 Button(t("Expand all", "Alles aufklappen")) { closed = [] }.themedButton().disabled(closed.isEmpty)
                 Button(t("Collapse all", "Alles zuklappen")) { closed = Set(parents) }.themedButton().disabled(parents.isEmpty)
-                Button(t("Read again", "Neu lesen")) { Task { await load() } }.themedButton().disabled(busy)
+                Button(t("Read again", "Neu lesen")) { Task { await load() } }.themedButton().disabled(busy).keyboardShortcut("r")
             }
             .padding(8)
             .titleBar()
