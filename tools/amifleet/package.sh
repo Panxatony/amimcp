@@ -73,10 +73,15 @@ cat > "$APPDIR/Contents/Info.plist" <<PLIST
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>amifleet reaches the amiagent daemons on your Amigas over your local network.</string>
-    <key>NSHumanReadableCopyright</key><string>(c) 2026 Thomas Luebker. MIT-licensed.</string>
+    <key>NSHumanReadableCopyright</key><string>(c) 2026 Thomas Luebker. Licensed under Apache 2.0.</string>
 </dict>
 </plist>
 PLIST
+
+echo "==> Licence"
+# Apache 2.0 wants everybody who gets the app to get these too. Before
+# signing: the seal covers the resources.
+cp ../../LICENSE ../../NOTICE "$APPDIR/Contents/Resources/"
 
 echo "==> Sign (Developer ID, hardened runtime, secure timestamp)"
 codesign --force --options runtime $TIMESTAMP \
