@@ -40,7 +40,8 @@ In English and German.
   between its pieces, so that no key is lost, and the view says that an upload is running.
 - **Files** — browse the drives, copy files both ways and edit text files such as `S:Startup-Sequence`,
   with a backup copy and a check of what was written; follow a log as it grows. Deleting asks first,
-  and a name too long for the older file systems is caught before it is cut off.
+  and a name too long for the older file systems is caught before it is cut off. The list selects,
+  sorts and takes the keyboard like one in the Finder; rename, new drawer, and several files at once.
   A large upload takes the place of the old file only once it has arrived whole.
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.

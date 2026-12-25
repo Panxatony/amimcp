@@ -119,6 +119,12 @@ def execute(body):
         global trouble
         trouble = arg
         return b"\0\0\0\0"
+    if verb == "MakeDir":
+        try:
+            os.mkdir(os.path.join(root, shlex.split(arg)[0].split(":")[-1]))
+        except OSError:
+            return b"\0\0\0\x14" + b"object already exists"
+        return b"\0\0\0\0"
     if verb in ("Delete", "Rename"):
         names = [n.split(":")[-1] for n in shlex.split(arg) if n != "QUIET"]
         try:

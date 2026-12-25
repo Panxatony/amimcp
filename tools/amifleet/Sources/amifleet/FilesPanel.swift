@@ -14,6 +14,10 @@ final class FilesModel: ObservableObject {
     /// Empty means the list of volumes, one level above "SYS:".
     @Published var path: String
     @Published var entries: [AmigaDirEntry] = []
+    @Published var sort = FileSort()
+    @Published var selection = FileSelection()
+    /// Takes the keys once a row has been clicked.
+    weak var keys: NSView?
     @Published var status = ""
     @Published var loading = false
     @Published private(set) var uploading = false
@@ -37,7 +41,9 @@ final class FilesModel: ObservableObject {
             do {
                 let list = path.isEmpty ? try await client.volumes() : try await client.listDir(path)
                 guard path == self.path else { return }         // moved on meanwhile
+                if base != path { selection.clear() }
                 entries = list; base = path
+                selection.keep(only: list.map(\.name))
                 status = note ?? Language.t("\(list.count) items", "\(list.count) Objekte")
             } catch {
                 guard path == self.path else { return }
@@ -49,16 +55,194 @@ final class FilesModel: ObservableObject {
         }
     }
 
-    func open(_ e: AmigaDirEntry) {
+    func open(_ e: AmigaDirEntry, now: Bool = false) {
         // One click opens, so the second of a double click must not open again:
         // neither this drawer inside itself nor what has just appeared there.
-        guard e.isDir, !loading, Date().timeIntervalSince(opened) > NSEvent.doubleClickInterval else { return }
+        guard e.isDir, !loading, now || Date().timeIntervalSince(opened) > NSEvent.doubleClickInterval else { return }
         opened = Date()
         path = base.isEmpty ? e.name + ":" : Self.join(base, e.name); load()
     }
 
     func up() {
         path = Self.parent(path); load()
+    }
+
+    // ---- selection --------------------------------------------------------
+
+    /// The entries in the order shown.
+    var shown: [AmigaDirEntry] { base.isEmpty ? entries : sort.sorted(entries) }
+    private var order: [String] { shown.map(\.name) }
+    var selected: [AmigaDirEntry] { selection.entries(of: shown) }
+
+    func select(_ e: AmigaDirEntry) {
+        let flags = NSEvent.modifierFlags
+        selection.click(e.name, command: flags.contains(.command), shift: flags.contains(.shift), in: order)
+        keys?.window?.makeFirstResponder(keys)
+    }
+
+    /// What a menu on `e` acts on: the selection if `e` is part of it.
+    func targets(_ e: AmigaDirEntry) -> [AmigaDirEntry] { selection.contains(e.name) ? selected : [e] }
+
+    /// A key pressed in the list. False if it is not one of ours.
+    func key(_ event: NSEvent, edit: (AmigaDirEntry) -> Void) -> Bool {
+        let command = event.modifierFlags.contains(.command), shift = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        case 126 where command: if !path.isEmpty { up() }
+        case 125 where command, 36, 76:                     // ⌘↓, Return, Enter: open
+            guard selected.count == 1, let e = selected.first else { return false }
+            if e.isDir { open(e, now: true) } else if e.size <= AmigaClient.maxTextSize { edit(e) }
+        case 126: selection.move(-1, shift: shift, in: order)
+        case 125: selection.move(1, shift: shift, in: order)
+        case 51, 117: if !selected.isEmpty { delete(selected) }
+        case 53: selection.clear()
+        case 0 where command: selection.all(in: order)      // ⌘A
+        default: return false
+        }
+        return true
+    }
+
+    // ---- rename, new drawer ----------------------------------------------
+
+    /// Ask for a name. Nil if cancelled.
+    private func ask(_ title: String, _ text: String, value: String, button: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = value
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return field.stringValue.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// True to go on with a name the older file systems would cut off.
+    private func longNameIsFine(_ name: String) -> Bool {
+        guard name.count > UploadPlan.classicLimit, !UploadPlan.keepsLongNames(base, entries) else { return true }
+        let alert = NSAlert()
+        alert.messageText = Language.t("“\(name)” is longer than \(UploadPlan.classicLimit) characters",
+                                       "„\(name)“ ist länger als \(UploadPlan.classicLimit) Zeichen")
+        alert.informativeText = Language.t("The older Amiga file systems (OFS, FFS) cut the name off there and say nothing.",
+                                           "Die älteren Amiga-Dateisysteme (OFS, FFS) schneiden den Namen dort ohne Hinweis ab.")
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        alert.addButton(withTitle: Language.t("Use it anyway", "Trotzdem verwenden"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private func failed(_ title: String, _ error: Error) {
+        status = title + ": " + error.localizedDescription
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    func rename(_ e: AmigaDirEntry) {
+        guard !base.isEmpty, !loading, !uploading else { return }
+        let dir = base, full = Self.join(base, e.name)
+        guard let name = ask(Language.t("Rename “\(e.name)”", "„\(e.name)“ umbenennen"),
+                             Language.t("In \(dir)", "In \(dir)"), value: e.name,
+                             button: Language.t("Rename", "Umbenennen")),
+              name != e.name, longNameIsFine(name) else { return }
+        Task {
+            do {
+                try await client.rename(full, to: name)
+                selection.clear()
+                if path == dir { load(note: Language.t("renamed to \(name)", "umbenannt in \(name)")) }
+            } catch {
+                failed(Language.t("\(e.name) was not renamed", "\(e.name) wurde nicht umbenannt"), error)
+            }
+        }
+    }
+
+    func newDrawer() {
+        guard !base.isEmpty, !loading, !uploading else { return }
+        let dir = base
+        guard let name = ask(Language.t("New drawer in \(dir)", "Neuer Ordner in \(dir)"), "",
+                             value: Language.t("New drawer", "Neuer Ordner"),
+                             button: Language.t("Create", "Anlegen")),
+              longNameIsFine(name) else { return }
+        Task {
+            do {
+                try await client.makeDir(in: dir, name)
+                if path == dir { load(note: Language.t("made \(name)", "\(name) angelegt")) }
+            } catch {
+                failed(Language.t("The drawer was not made", "Der Ordner wurde nicht angelegt"), error)
+            }
+        }
+    }
+
+    /// Save several files into a folder on the Mac.
+    func save(_ list: [AmigaDirEntry]) {
+        let files = list.filter { !$0.isDir }
+        guard !files.isEmpty else { return }
+        if files.count == 1 { save(files[0]); return }
+        let dir = base
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+        panel.prompt = Language.t("Save here", "Hier sichern")
+        panel.message = Language.t("Save \(files.count) files from \(dir)", "\(files.count) Dateien aus \(dir) sichern")
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let taken = files.filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) }
+        if !taken.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = Language.t("Replace \(taken.count) files in “\(folder.lastPathComponent)”?",
+                                           "\(taken.count) Dateien in „\(folder.lastPathComponent)“ ersetzen?")
+            alert.informativeText = Self.lines(taken.map(\.name))
+            alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+            alert.addButton(withTitle: Language.t("Replace", "Ersetzen")).hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        Task {
+            var done = 0
+            for e in files {
+                status = Language.t("downloading \(e.name) (\(done + 1) of \(files.count))…",
+                                    "lade \(e.name) (\(done + 1) von \(files.count))…")
+                do {
+                    let data = try await client.download(Self.join(dir, e.name), size: e.size)
+                    try data.write(to: folder.appendingPathComponent(e.name))
+                    done += 1
+                } catch {
+                    failed(Language.t("\(e.name) was not saved", "\(e.name) wurde nicht gesichert"), error)
+                    return
+                }
+            }
+            status = Language.t("saved \(done) files", "\(done) Dateien gesichert")
+        }
+    }
+
+    /// Delete several, after one question that names them all.
+    func delete(_ list: [AmigaDirEntry]) {
+        guard !base.isEmpty, !loading, !uploading, !list.isEmpty else { return }
+        if list.count == 1 { delete(list[0]); return }
+        let dir = base
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = Language.t("Delete \(list.count) items in \(dir)?", "\(list.count) Objekte in \(dir) löschen?")
+        alert.informativeText = Self.lines(list.map(\.name)) + "\n\n" + Language.t(
+            "They are gone from the Amiga for good. Drawers are deleted only if empty.",
+            "Sie sind danach endgültig vom Amiga gelöscht. Ordner werden nur gelöscht, wenn sie leer sind.")
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        alert.addButton(withTitle: Language.t("Delete", "Löschen")).hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        Task {
+            var done = 0, problems: [String] = []
+            for e in list {
+                status = Language.t("deleting \(e.name)…", "lösche \(e.name)…")
+                do { try await client.delete(Self.join(dir, e.name)); done += 1 }
+                catch { problems.append("\(e.name): \(error.localizedDescription)") }
+            }
+            let note = Language.t("deleted \(done) of \(list.count)", "\(done) von \(list.count) gelöscht")
+            if path == dir { load(note: note) } else { status = note }
+            if !problems.isEmpty {
+                let failed = NSAlert()
+                failed.messageText = Language.t("Not everything was deleted", "Nicht alles wurde gelöscht")
+                failed.informativeText = Self.lines(problems)
+                failed.runModal()
+            }
+        }
     }
 
     func go(to newPath: String) {
@@ -330,27 +514,37 @@ struct FilesPanel: View {
                 Button(width == nil ? t("Upload…", "Hochladen…") : "⤒") { model.chooseUpload() }.disabled(!model.canUpload).themedButton()
                     .help(t("Copy files from the Mac into this drawer, or drag them here from the Finder",
                             "Dateien vom Mac in diesen Ordner kopieren, oder aus dem Finder hierher ziehen"))
+                if width == nil {
+                    Button(t("New Drawer…", "Neuer Ordner…")) { model.newDrawer() }.disabled(!model.canUpload).themedButton()
+                }
                 Button("↑") { model.up() }.disabled(model.path.isEmpty).themedButton()
+                    .help(t("To the drawer above (⌘↑)", "Zum Ordner darüber (⌘↑)"))
                 Button("⟳") { model.load() }.themedButton()
             }
 
+            if width == nil, !model.base.isEmpty { header }
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    ForEach(model.entries) { e in
+                    ForEach(model.shown) { e in
                         FileRow(entry: e,
                                 volume: model.base.isEmpty,
+                                wide: width == nil,
+                                selected: model.selection.contains(e.name),
+                                count: model.targets(e).count,
+                                onSelect: { model.select(e) },
                                 onOpen: { model.open(e) },
                                 provider: { model.itemProvider(for: e) },
-                                onSave: { model.save(e) },
-                                onEdit: {
-                                    openWindow(id: "edit", value: EditTarget(
-                                        machine: machine.id, path: FilesModel.join(model.base, e.name)))
-                                },
+                                onSave: { model.save(model.targets(e)) },
+                                onEdit: { edit(e) },
                                 onFollow: { follow(FilesModel.join(model.base, e.name)) },
-                                onDelete: { model.delete(e) })
+                                onRename: { model.rename(e) },
+                                onNewDrawer: { model.newDrawer() },
+                                onDelete: { model.delete(model.targets(e)) })
                     }
                 }
             }
+            .background(KeyCatcher(model: model) { edit($0) })
             .background(theme.section)
             .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 2).opacity(dropping && model.canUpload ? 1 : 0)
                 .allowsHitTesting(false))
@@ -380,8 +574,60 @@ struct FilesPanel: View {
         }
     }
 
+    private func edit(_ e: AmigaDirEntry) {
+        openWindow(id: "edit", value: EditTarget(machine: machine.id, path: FilesModel.join(model.base, e.name)))
+    }
+
+    /// Column heads: a click sorts, a second one turns the order round.
+    private var header: some View {
+        func head(_ title: String, _ key: FileSort.Key) -> some View {
+            Button { model.sort.pick(key) } label: {
+                Text(title + (model.sort.key == key ? (model.sort.ascending ? " ▲" : " ▼") : ""))
+                    .font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.8))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(t("Sort by \(title)", "Nach \(title) sortieren"))
+        }
+        return HStack(spacing: 6) {
+            head("Name", .name).padding(.leading, 22)
+            Spacer(minLength: 0)
+            head(t("Size", "Größe"), .size).frame(width: 60, alignment: .trailing)
+            head(t("Date", "Datum"), .date).frame(width: 130, alignment: .leading)
+            Text("").frame(width: 58)
+        }
+        .padding(.horizontal, 4)
+    }
+
     private func follow(_ path: String) {
         openWindow(id: "follow", value: EditTarget(machine: machine.id, path: path))
+    }
+}
+
+/// Takes the keys of the list once a row has been clicked: arrows, Return,
+/// Backspace, ⌘A. SwiftUI offers that only from macOS 14.
+private struct KeyCatcher: NSViewRepresentable {
+    let model: FilesModel
+    let edit: (AmigaDirEntry) -> Void
+
+    func makeNSView(context: Context) -> Catcher {
+        let view = Catcher()
+        view.model = model; view.edit = edit
+        model.keys = view
+        return view
+    }
+    func updateNSView(_ view: Catcher, context: Context) { view.edit = edit }
+
+    final class Catcher: NSView {
+        weak var model: FilesModel?
+        var edit: (AmigaDirEntry) -> Void = { _ in }
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) {
+            if model?.key(event, edit: edit) != true { super.keyDown(with: event) }
+        }
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }
+            return model?.key(event, edit: edit) ?? false
+        }
     }
 }
 
@@ -390,48 +636,88 @@ private struct FileRow: View {
     @Environment(\.language) private var t
     let entry: AmigaDirEntry
     let volume: Bool
+    let wide: Bool
+    let selected: Bool
+    /// How many entries a menu on this row acts on.
+    let count: Int
+    let onSelect: () -> Void
     let onOpen: () -> Void
     let provider: () -> NSItemProvider
     let onSave: () -> Void
     let onEdit: () -> Void
     let onFollow: () -> Void
+    let onRename: () -> Void
+    let onNewDrawer: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
             Text(volume ? "💾" : entry.isDir ? "📁" : entry.isLink ? "🔗" : "📄").font(.system(size: 10))
+                .accessibilityHidden(true)
             Text(entry.name).font(theme.font(10)).foregroundColor(theme.sidebarText).lineLimit(1)
             Spacer(minLength: 0)
-            if entry.isDir {
-                Text("").frame(width: 0)
-            } else {
+            if !entry.isDir {
                 Text(byteSize(entry.size)).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.6))
+                    .frame(width: wide ? 60 : nil, alignment: .trailing)
+            }
+            if wide, !volume {
+                Text(entry.date).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.6))
+                    .lineLimit(1).frame(width: 130, alignment: .leading)
+            }
+            if !entry.isDir {
                 Button("✎") { onEdit() }.themedButton()
                     .disabled(!editable)
                     .help(t("Edit as text", "Als Text bearbeiten"))
+                    .accessibilityLabel(t("Edit as text", "Als Text bearbeiten"))
                 Button("⤓") { onSave() }.themedButton()
                     .help(t("Save to the Mac", "Auf dem Mac sichern"))
+                    .accessibilityLabel(t("Save to the Mac", "Auf dem Mac sichern"))
+            } else if wide, !volume {
+                Text("").frame(width: 58)
             }
         }
         .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(selected ? theme.accent.opacity(0.3) : Color.clear)
         .contentShape(Rectangle())
-        .onTapGesture { if entry.isDir { onOpen() } }
+        // Like the Finder: one click selects, two open.
+        .onTapGesture(count: 2) { if entry.isDir { onOpen() } else if editable { onEdit() } }
+        .simultaneousGesture(TapGesture().onEnded { if volume { onOpen() } else { onSelect() } })
         .ifFile(entry.isDir == false) { view in
-            view.onTapGesture(count: 2) { if editable { onEdit() } }
-                .onDrag(provider)                           // drag a file to Finder
+            view.onDrag(provider)                           // drag a file to Finder
                 .contextMenu {
-                    Button(t("Read along", "Mitlesen")) { onFollow() }
-                    Button(t("Edit", "Bearbeiten")) { onEdit() }.disabled(!editable)
-                    Button(t("Save to the Mac…", "Auf dem Mac sichern…")) { onSave() }
+                    if count == 1 {
+                        Button(t("Edit", "Bearbeiten")) { onEdit() }.disabled(!editable)
+                        Button(t("Read along", "Mitlesen")) { onFollow() }
+                        Button(t("Save to the Mac…", "Auf dem Mac sichern…")) { onSave() }
+                        Button(t("Rename…", "Umbenennen…")) { onRename() }
+                        Divider()
+                        Button(t("Delete…", "Löschen…"), role: .destructive) { onDelete() }
+                    } else {
+                        Button(t("Save \(count) to the Mac…", "\(count) auf dem Mac sichern…")) { onSave() }
+                        Divider()
+                        Button(t("Delete \(count)…", "\(count) löschen…"), role: .destructive) { onDelete() }
+                    }
                     Divider()
-                    Button(t("Delete…", "Löschen…"), role: .destructive) { onDelete() }
+                    Button(t("New Drawer…", "Neuer Ordner…")) { onNewDrawer() }
                 }
         }
         .ifFile(entry.isDir && !volume) { view in
             view.contextMenu {
-                Button(t("Delete empty drawer…", "Leeren Ordner löschen…"), role: .destructive) { onDelete() }
+                if count == 1 {
+                    Button(t("Open", "Öffnen")) { onOpen() }
+                    Button(t("Rename…", "Umbenennen…")) { onRename() }
+                    Divider()
+                    Button(t("Delete empty drawer…", "Leeren Ordner löschen…"), role: .destructive) { onDelete() }
+                } else {
+                    Button(t("Save \(count) to the Mac…", "\(count) auf dem Mac sichern…")) { onSave() }
+                    Divider()
+                    Button(t("Delete \(count)…", "\(count) löschen…"), role: .destructive) { onDelete() }
+                }
+                Divider()
+                Button(t("New Drawer…", "Neuer Ordner…")) { onNewDrawer() }
             }
         }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var editable: Bool { entry.size <= AmigaClient.maxTextSize }

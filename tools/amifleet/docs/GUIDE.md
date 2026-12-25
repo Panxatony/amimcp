@@ -138,6 +138,20 @@ asks first and offers a shortened one that keeps the ending. It does not ask for
 the RAM Disk or for a drawer that already holds a longer name, because there the
 whole name stays.
 
+The list works like one in the Finder. A click selects a row, ⌘-click adds or removes
+one, ⇧-click takes the range; a double-click opens a drawer or edits a text file.
+Once a row is selected the keyboard works too: ↑ and ↓ move (with ⇧ they extend),
+Return or ⌘↓ opens, ⌘↑ goes to the drawer above, ⌘A selects all, Backspace deletes
+after asking, Esc clears the selection. Click **Name**, **Size** or **Date** above the
+list to sort by it, and again to turn the order round; drawers stay on top. With
+several rows selected, right-click offers to save them all into a folder on the Mac
+or to delete them, after one question that names them.
+
+**Rename…** in the right-click menu gives a file or drawer another name in the same
+drawer, and **New Drawer…** makes one. As with deleting, a name with a character
+AmigaDOS reads as a pattern is refused, and a name longer than 30 characters is
+queried where the file system would cut it off.
+
 To delete a file, right-click it and choose **Delete…**; a drawer can be deleted
 the same way once it is empty. amifleet asks first, and there is no trashcan in
 between. A name with characters AmigaDOS reads as a pattern (`#`, `?`, `*`, `'`
