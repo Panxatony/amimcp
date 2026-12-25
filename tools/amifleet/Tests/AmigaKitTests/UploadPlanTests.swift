@@ -32,6 +32,49 @@ final class UploadPlanTests: XCTestCase {
         XCTAssertEqual(plan.problems.count, 1)                          // both would become one file
     }
 
+    func testShorteningKeepsTheEnding() {
+        XCTAssertEqual(UploadPlan.shortened("kurz.txt"), "kurz.txt")
+        let long = "ubiquiti-g5-turret-ultra-camera-key-tool-model_files.zip"
+        XCTAssertEqual(UploadPlan.shortened(long), "ubiquiti-g5-turret-ultra-c.zip")
+        XCTAssertEqual(UploadPlan.shortened(long).count, 30)
+        XCTAssertEqual(UploadPlan.shortened(String(repeating: "a", count: 40)), String(repeating: "a", count: 30))
+        // A long tail after a dot is name, not ending; a leading dot is no ending either.
+        XCTAssertEqual(UploadPlan.shortened("v1.this-is-all-one-long-name-without-ending").count, 30)
+        XCTAssertEqual(UploadPlan.shortened("." + String(repeating: "b", count: 40)).count, 30)
+        // Counted in characters as the Amiga stores them, not in UTF-8 bytes.
+        XCTAssertEqual(UploadPlan.shortened(String(repeating: "u\u{0308}", count: 31) + ".md"),
+                       String(repeating: "ü", count: 27) + ".md")
+    }
+
+    func testAShortenedNameIsTheOneCompared() throws {
+        let long = "ubiquiti-g5-turret-ultra-camera-key-tool-model_files.zip"
+        let plain = UploadPlan([try file(long)], into: [entry("ubiquiti-g5-turret-ultra-c.zip")])
+        XCTAssertEqual(plain.long.count, 1)
+        XCTAssertNil(plain.items[0].replaces)
+        let cut = UploadPlan([try file(long)], into: [entry("ubiquiti-g5-turret-ultra-c.zip")], limit: 30)
+        XCTAssertEqual(cut.items.map(\.name), ["ubiquiti-g5-turret-ultra-c.zip"])
+        XCTAssertEqual(cut.replacing.count, 1)
+        XCTAssertEqual(cut.long.count, 0)
+    }
+
+    func testWhereLongNamesAreKnownToStay() {
+        XCTAssertTrue(UploadPlan.keepsLongNames("RAM:", []))
+        XCTAssertTrue(UploadPlan.keepsLongNames("Ram Disk:T/x", []))
+        XCTAssertFalse(UploadPlan.keepsLongNames("Apps:", [entry("kurz")]))
+        XCTAssertFalse(UploadPlan.keepsLongNames("Work:RAM", []))
+        XCTAssertTrue(UploadPlan.keepsLongNames("Work:", [entry(String(repeating: "x", count: 31))]))
+    }
+
+    func testDeleteNamesOneThingOnly() throws {
+        XCTAssertEqual(try AmigaClient.deleteCommand(for: "RAM:dummy.pdf"), "Delete \"RAM:dummy.pdf\"")
+        XCTAssertEqual(try AmigaClient.deleteCommand(for: "Work:Meine Texte/Brief an Jörg.txt"),
+                       "Delete \"Work:Meine Texte/Brief an Jörg.txt\"")
+        for bad in ["RAM:#?", "RAM:a?b", "RAM:alles*", "RAM:(a|b)", "RAM:~x", "RAM:[ab]", "RAM:a%b",
+                    "RAM:don't", "RAM:a\"b", "RAM:a\nb", "RAM:#?/datei", "RAM:", "Work:Ordner/", "日本:x"] {
+            XCTAssertThrowsError(try AmigaClient.deleteCommand(for: bad), bad)
+        }
+    }
+
     func testWhatCannotBeSent() throws {
         let sub = dir.appendingPathComponent("sub")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)

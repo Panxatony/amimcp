@@ -16,7 +16,37 @@ public struct UploadPlan: Sendable {
 
     public var replacing: [Item] { items.filter { $0.replaces != nil } }
 
-    public init(_ urls: [URL], into entries: [AmigaDirEntry]) {
+    /// What OFS and FFS keep of a name; the rest, the ending included, is cut
+    /// off without a word. Newer file systems and the RAM Disk keep 107.
+    public static let classicLimit = 30
+    /// Items a classic file system would cut short.
+    public var long: [Item] { items.filter { $0.name.count > Self.classicLimit } }
+
+    /// `name` in at most `limit` characters, the ending kept where there is
+    /// one: "a-very-long-name.zip" becomes "a-very-lo.zip", not "a-very-long-n".
+    public static func shortened(_ name: String, to limit: Int = classicLimit) -> String {
+        let name = name.precomposedStringWithCanonicalMapping
+        guard name.count > limit else { return name }
+        if let dot = name.lastIndex(of: "."), dot != name.startIndex {
+            let ending = name[dot...]
+            // A long tail after the last dot is part of the name, not an ending.
+            if ending.count > 1, ending.count <= 8, ending.count < limit {
+                return String(name[..<dot].prefix(limit - ending.count)) + ending
+            }
+        }
+        return String(name.prefix(limit))
+    }
+
+    /// True if a drawer with these entries, at this path, is known to keep long
+    /// names. False means unknown, not that it cuts them off.
+    public static func keepsLongNames(_ path: String, _ entries: [AmigaDirEntry]) -> Bool {
+        if entries.contains(where: { $0.name.count > classicLimit }) { return true }
+        let volume = path.prefix { $0 != ":" }.lowercased()
+        return volume == "ram" || volume == "ram disk"
+    }
+
+    /// With `limit`, names are shortened to it before anything is compared.
+    public init(_ urls: [URL], into entries: [AmigaDirEntry], limit: Int? = nil) {
         // AmigaDOS ignores case, and the older file systems cut a name off
         // after 30 characters, so a longer one can hit a file by its beginning.
         func key(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.lowercased() }
@@ -25,7 +55,8 @@ public struct UploadPlan: Sendable {
         var taken = Set<String>()
 
         for url in urls {
-            let name = url.lastPathComponent.precomposedStringWithCanonicalMapping
+            let full = url.lastPathComponent.precomposedStringWithCanonicalMapping
+            let name = limit.map { Self.shortened(full, to: $0) } ?? full
             let short = String(key(name).prefix(30))
             let old = there[key(name)] ?? there[short]
             var isDir: ObjCBool = false

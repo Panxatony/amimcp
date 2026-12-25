@@ -120,6 +120,18 @@ To copy files to the Amiga, open the drawer they should go to and click **Upload
 drag them there from the Finder. amifleet asks before it replaces a file. Folders
 cannot be uploaded. ⤓ saves a file to the Mac, or drag it to the Finder.
 
+The older Amiga file systems (OFS, FFS) keep only 30 characters of a name and cut
+the rest off without a word, the ending included. If a name is longer, amifleet
+asks first and offers a shortened one that keeps the ending. It does not ask for
+the RAM Disk or for a drawer that already holds a longer name, because there the
+whole name stays.
+
+To delete a file, right-click it and choose **Delete…**; a drawer can be deleted
+the same way once it is empty. amifleet asks first, and there is no trashcan in
+between. A name with characters AmigaDOS reads as a pattern (`#`, `?`, `*`, `'`
+and the like) is refused, so that never more than the one file goes; delete such a
+file in the Shell.
+
 To follow a log, right-click the file and choose **Read along** (agent 0.14+). The
 window shows the end of the file and adds new lines every two seconds; scroll up and
 it stays where you are. ☆ keeps the log in the **Logs** menu of the files window.

@@ -115,6 +115,39 @@ final class FilesModel: ObservableObject {
         }
     }
 
+    /// Delete one file or one empty drawer, after a yes.
+    func delete(_ e: AmigaDirEntry) {
+        guard !base.isEmpty, !loading, !uploading else { return }
+        let dir = base, full = Self.join(base, e.name)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = Language.t("Delete \(full)?", "\(full) löschen?")
+        alert.informativeText = e.isDir
+            ? Language.t("Only an empty drawer can be deleted here. This cannot be undone.",
+                         "Hier lässt sich nur ein leerer Ordner löschen. Das lässt sich nicht rückgängig machen.")
+            : Language.t("The file is gone from the Amiga for good; there is no trashcan in between.",
+                         "Die Datei ist danach endgültig vom Amiga gelöscht, ohne Umweg über einen Papierkorb.")
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        let yes = alert.addButton(withTitle: Language.t("Delete", "Löschen"))
+        yes.hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        status = Language.t("deleting \(e.name)…", "lösche \(e.name)…")
+        Task {
+            do {
+                try await client.delete(full)
+                let note = Language.t("deleted \(e.name)", "\(e.name) gelöscht")
+                if path == dir { load(note: note) } else { status = note }
+            } catch {
+                status = Language.t("\(e.name) not deleted: \(error.localizedDescription)",
+                                    "\(e.name) nicht gelöscht: \(error.localizedDescription)")
+                let failed = NSAlert()
+                failed.messageText = Language.t("\(full) was not deleted", "\(full) wurde nicht gelöscht")
+                failed.informativeText = error.localizedDescription
+                failed.runModal()
+            }
+        }
+    }
+
     /// Files can go into the drawer shown, but not among the volumes.
     var canUpload: Bool { !uploading && !loading && !path.isEmpty }
 
@@ -137,9 +170,9 @@ final class FilesModel: ObservableObject {
             var problems: [String] = [], done: [String] = []
             do {
                 // Asked afresh: the list on screen can be old.
-                let plan = UploadPlan(urls, into: try await client.listDir(dest))
-                problems = plan.problems
-                guard let items = plan.replacing.isEmpty ? plan.items : Self.askReplace(plan, dest) else {
+                let plan = Self.plan(urls, dest, try await client.listDir(dest))
+                problems = plan?.problems ?? []
+                guard let plan, let items = plan.replacing.isEmpty ? plan.items : Self.askReplace(plan, dest) else {
                     status = Language.t("nothing uploaded", "nichts hochgeladen")
                     return
                 }
@@ -165,6 +198,34 @@ final class FilesModel: ObservableObject {
                 : Language.t("uploaded \(done.count) files to \(dest)", "\(done.count) Dateien nach \(dest) hochgeladen")
             if path == dest { load(note: result) } else { status = result }
             if !problems.isEmpty { Self.report(problems) }
+        }
+    }
+
+    /// What to send into `dest`, or nil to send nothing. Asks first if a name
+    /// is longer than the older file systems keep, unless this drawer is known
+    /// to keep long names.
+    static func plan(_ urls: [URL], _ dest: String, _ entries: [AmigaDirEntry]) -> UploadPlan? {
+        let plan = UploadPlan(urls, into: entries)
+        let long = plan.long
+        if long.isEmpty || UploadPlan.keepsLongNames(dest, entries) { return plan }
+        let limit = UploadPlan.classicLimit
+        let alert = NSAlert()
+        alert.messageText = long.count == 1
+            ? Language.t("“\(long[0].name)” is longer than \(limit) characters",
+                         "„\(long[0].name)“ ist länger als \(limit) Zeichen")
+            : Language.t("\(long.count) names are longer than \(limit) characters",
+                         "\(long.count) Namen sind länger als \(limit) Zeichen")
+        alert.informativeText = Language.t(
+            "The older Amiga file systems (OFS, FFS) cut a name off after \(limit) characters, the ending included, and say nothing. Shortened, the ending stays:",
+            "Die älteren Amiga-Dateisysteme (OFS, FFS) schneiden einen Namen nach \(limit) Zeichen ab, samt Endung und ohne Hinweis. Gekürzt bleibt die Endung erhalten:")
+            + "\n\n" + lines(long.map { UploadPlan.shortened($0.name) })
+        alert.addButton(withTitle: Language.t("Shorten", "Kürzen"))
+        alert.addButton(withTitle: Language.t("Keep the names", "Namen behalten"))
+        alert.addButton(withTitle: Language.t("Cancel", "Abbrechen"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return UploadPlan(urls, into: entries, limit: limit)
+        case .alertSecondButtonReturn: return plan
+        default: return nil
         }
     }
 
@@ -285,7 +346,8 @@ struct FilesPanel: View {
                                     openWindow(id: "edit", value: EditTarget(
                                         machine: machine.id, path: FilesModel.join(model.base, e.name)))
                                 },
-                                onFollow: { follow(FilesModel.join(model.base, e.name)) })
+                                onFollow: { follow(FilesModel.join(model.base, e.name)) },
+                                onDelete: { model.delete(e) })
                     }
                 }
             }
@@ -333,6 +395,7 @@ private struct FileRow: View {
     let onSave: () -> Void
     let onEdit: () -> Void
     let onFollow: () -> Void
+    let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -360,7 +423,14 @@ private struct FileRow: View {
                     Button(t("Read along", "Mitlesen")) { onFollow() }
                     Button(t("Edit", "Bearbeiten")) { onEdit() }.disabled(!editable)
                     Button(t("Save to the Mac…", "Auf dem Mac sichern…")) { onSave() }
+                    Divider()
+                    Button(t("Delete…", "Löschen…"), role: .destructive) { onDelete() }
                 }
+        }
+        .ifFile(entry.isDir && !volume) { view in
+            view.contextMenu {
+                Button(t("Delete empty drawer…", "Leeren Ordner löschen…"), role: .destructive) { onDelete() }
+            }
         }
     }
 
@@ -374,7 +444,7 @@ private struct FileRow: View {
 }
 
 private extension View {
-    /// Apply a modifier only for file rows (dirs aren't draggable).
+    /// Apply a modifier only to some rows (dirs aren't draggable, volumes not deletable).
     @ViewBuilder func ifFile(_ cond: Bool, _ transform: (Self) -> some View) -> some View {
         if cond { transform(self) } else { self }
     }

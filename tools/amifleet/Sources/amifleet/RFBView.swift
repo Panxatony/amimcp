@@ -172,9 +172,9 @@ final class RFBSession: ObservableObject {
             do {
                 // The same care as in the files window: what cannot go is
                 // named, and nothing is replaced without a yes.
-                let plan = UploadPlan(urls, into: try await machine.client.listDir(dest))
-                problems = plan.problems
-                guard let items = plan.replacing.isEmpty ? plan.items : FilesModel.askReplace(plan, dest) else {
+                let plan = FilesModel.plan(urls, dest, try await machine.client.listDir(dest))
+                problems = plan?.problems ?? []
+                guard let plan, let items = plan.replacing.isEmpty ? plan.items : FilesModel.askReplace(plan, dest) else {
                     showToast(Language.t("nothing uploaded", "nichts hochgeladen"))
                     return
                 }

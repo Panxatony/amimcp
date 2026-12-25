@@ -169,6 +169,40 @@ extension AmigaClient {
         AmigaLoad.parse(AmigaText.decode(try await send(Self.cmdLoad)))
     }
 
+    // ---- delete ----------------------------------------------------------
+
+    /// What AmigaDOS reads as a pattern, a quote or an escape in a name.
+    static let patternCharacters = Set("#?*()|~[]%'\"")
+
+    /// The Shell line that deletes exactly `path`: one file, or one empty
+    /// drawer. The agent has no command of its own for it, and `Delete` matches
+    /// patterns, so a name that could be read as one is refused rather than
+    /// escaped — getting an escape wrong would delete more than was asked.
+    static func deleteCommand(for path: String) throws -> String {
+        let name = path.split(separator: "/", omittingEmptySubsequences: false).last
+            .map { $0.split(separator: ":", omittingEmptySubsequences: false).last ?? "" } ?? ""
+        guard !name.isEmpty else {
+            throw AmigaWireError.refused(Language.t("a volume cannot be deleted", "ein Laufwerk lässt sich nicht löschen"))
+        }
+        if let bad = path.first(where: { patternCharacters.contains($0) || $0.asciiValue.map { $0 < 32 } == true }) {
+            throw AmigaWireError.refused(Language.t(
+                "the name contains “\(bad)”, which AmigaDOS reads as a pattern; delete it in the Shell",
+                "der Name enthält „\(bad)“, das AmigaDOS als Muster liest; bitte in der Shell löschen"))
+        }
+        _ = try AmigaText.encode(path)
+        return "Delete \"\(path)\""
+    }
+
+    /// Delete one file or one empty drawer. Throws what the Amiga said if it
+    /// would not.
+    public func delete(_ path: String) async throws {
+        let (rc, out) = try await exec(try Self.deleteCommand(for: path), deadline: 30)
+        guard rc == 0 else {
+            let said = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw AmigaWireError.refused(said.isEmpty ? "Delete: rc \(rc)" : said)
+        }
+    }
+
     // ---- checked upload --------------------------------------------------
 
     /// 1 MiB, like the Python client: larger pieces stalled on slow NICs.
