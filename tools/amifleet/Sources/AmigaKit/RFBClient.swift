@@ -497,6 +497,9 @@ public final class RFBClient: @unchecked Sendable {
         defer { freeaddrinfo(res) }
         let s = socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
         guard s >= 0 else { throw RFBError.unreachable("socket: \(errnoText())") }
+        // A server that has gone must not take the app with it on the next write.
+        var quiet: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
         let flags = fcntl(s, F_GETFL, 0)
         _ = fcntl(s, F_SETFL, flags | O_NONBLOCK)
         let rc = Darwin.connect(s, info.pointee.ai_addr, info.pointee.ai_addrlen)

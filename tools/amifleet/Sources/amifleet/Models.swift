@@ -20,6 +20,8 @@ struct MachineStatus {
     /// Nil if the agent can't say.
     var load: AmigaLoad?
     var loads = LoadHistory()
+    /// Seconds since the Amiga started; INFO has it too, without measuring.
+    var uptime: Int? { load?.uptime ?? info["uptime"].flatMap(Int.init) }
 
     var agent: String { info["agent"] ?? "—" }
     func supports(_ needed: AgentVersion) -> Bool {
@@ -57,6 +59,13 @@ final class Fleet: ObservableObject {
     /// Why tokens could not be read from or saved to the keychain, if so.
     @Published var storageProblem: String?
 
+    /// Whether to ask for the CPU load. The agent measures only while
+    /// somebody asks, so switched off, nothing of it runs on the Amiga.
+    nonisolated static let loadKey = "amifleet.load"
+    nonisolated static var asksLoad: Bool {
+        UserDefaults.standard.object(forKey: loadKey) == nil || UserDefaults.standard.bool(forKey: loadKey)
+    }
+
     private var pollTask: Task<Void, Never>?
     private var memory: [UUID: AmigaMemory] = [:]
     private var loads: [UUID: LoadHistory] = [:]
@@ -89,6 +98,7 @@ final class Fleet: ObservableObject {
         loads[m.id] = nil
         save()
         store.forgetToken(of: m.id)
+        VNCLauncher.forget(m.id)
         LogBookmarks.shared.forget(m.id)
         PackagesView.forget(m.id)
         storageProblem = storageProblem ?? store.problem
@@ -126,7 +136,7 @@ final class Fleet: ObservableObject {
                         st.latencyMs = Int(Date().timeIntervalSince(t0) * 1000)
                         st.lastSeen = Date()
                         if st.supports(.leases) { st.lease = try? await m.client.leases() }
-                        if st.supports(.load) { st.load = try? await m.client.load() }
+                        if st.supports(.load), Self.asksLoad { st.load = try? await m.client.load() }
                         st.encrypted = AmigaClient.tlsStatus(host: m.host, port: m.port)
                     } catch {
                         st.online = false
@@ -142,7 +152,8 @@ final class Fleet: ObservableObject {
                     merged.lastSeen = old.lastSeen
                 }
                 merged.memory = memory[id]
-                if let load = st.load { loads[id, default: LoadHistory()].add(load) } else if !st.online { loads[id] = nil }
+                if !Self.asksLoad { merged.load = nil; loads[id] = nil }
+                if let load = merged.load { loads[id, default: LoadHistory()].add(load) } else if !st.online { loads[id] = nil }
                 merged.loads = loads[id] ?? LoadHistory()
                 status[id] = merged
                 learnMemory(id, merged)

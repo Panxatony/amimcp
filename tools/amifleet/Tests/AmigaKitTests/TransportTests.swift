@@ -89,3 +89,51 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(agent!.frames("plain").count, 2)
     }
 }
+
+/// An agent may answer and hang up at once, as it does when it refuses. What
+/// the client still sends then must fail as an error; unguarded, the write
+/// raises SIGPIPE and the whole app is gone.
+final class HangUpTests: XCTestCase {
+    func testWritingToAnAgentThatHungUpIsAnErrorNotTheEnd() throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(listener) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { p -> Int32 in
+                guard Darwin.bind(listener, p, len) == 0, Darwin.listen(listener, 8) == 0 else { return -1 }
+                return getsockname(listener, p, &len)
+            }
+        }
+        XCTAssertEqual(bound, 0)
+        let port = UInt16(bigEndian: addr.sin_port)
+
+        let rounds = 40
+        let server = Thread {
+            for _ in 0..<rounds {
+                let c = accept(listener, nil, nil)
+                guard c >= 0 else { return }
+                var scrap = [UInt8](repeating: 0, count: 64)
+                _ = recv(c, &scrap, scrap.count, 0)                 // the AUTH frame
+                let ok: [UInt8] = Array("AMI0".utf8) + [0, 0, 0, 0, 0, 0, 0, 0]
+                _ = send(c, ok, ok.count, 0)
+                usleep(20_000)                                      // let the command start to arrive
+                var hard = linger(l_onoff: 1, l_linger: 0)          // close with a reset, unread data and all
+                setsockopt(c, SOL_SOCKET, SO_LINGER, &hard, socklen_t(MemoryLayout<linger>.size))
+                close(c)
+            }
+        }
+        server.start()
+
+        let client = AmigaClient(host: "127.0.0.1", port: port, token: "geheim")
+        let big = Data(count: 8 * 1024 * 1024)
+        var failed = 0
+        for _ in 0..<rounds {
+            do { _ = try client.request(0x06, big, timeout: 5) } catch { failed += 1 }
+        }
+        XCTAssertEqual(failed, rounds)
+    }
+}

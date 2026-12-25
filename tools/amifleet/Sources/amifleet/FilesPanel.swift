@@ -169,7 +169,7 @@ final class FilesModel: ObservableObject {
     }
 
     /// The items to send, or nil to send none.
-    private static func askReplace(_ plan: UploadPlan, _ dest: String) -> [UploadPlan.Item]? {
+    static func askReplace(_ plan: UploadPlan, _ dest: String) -> [UploadPlan.Item]? {
         let old = plan.replacing, fresh = plan.items.filter { $0.replaces == nil }
         let alert = NSAlert()
         alert.messageText = old.count == 1
@@ -187,7 +187,7 @@ final class FilesModel: ObservableObject {
         }
     }
 
-    private static func report(_ problems: [String]) {
+    static func report(_ problems: [String]) {
         let alert = NSAlert()
         alert.messageText = Language.t("Not everything was uploaded", "Nicht alles wurde hochgeladen")
         alert.informativeText = lines(problems)

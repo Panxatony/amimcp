@@ -4,6 +4,7 @@
 // — no macOS Screen Sharing, which can't complete a session with AmiVNC's
 // 2001-era RFB. See amivnc-modern-client-quirks for the gory details.
 
+import Foundation
 import AmigaKit
 
 enum VNCLauncher {
@@ -11,7 +12,38 @@ enum VNCLauncher {
     /// is stored one short of what a modern client sends — so its VNC-auth DES
     /// key differs and every login is rejected. Keep this ≤ 7 (verified live:
     /// 8-char fails auth outright, 5-char passes).
-    static let password = "amiga"
+    static let passwordLength = 7
+    /// What amifleet set on every Amiga up to 1.8. An AmiVNC started back then
+    /// may still run with it, until the Amiga restarts.
+    static let oldPassword = "amiga"
+
+    private static let store = KeychainTokenStore(service: "amifleet VNC password")
+    /// For as long as the app runs, when the keychain will not take one.
+    @MainActor private static var unsaved: [UUID: String] = [:]
+
+    /// The VNC password of this machine: made up at first use and kept in the
+    /// keychain. Anybody on the network can reach the VNC port, whatever token
+    /// the agent asks for, so it must not be one that everybody knows.
+    @MainActor static func password(for machine: Machine) -> String {
+        if let known = (try? store.read(machine.id)) ?? unsaved[machine.id], known.count == passwordLength {
+            return known
+        }
+        let fresh = newPassword()
+        do { try store.write(fresh, for: machine.id, label: "\(machine.name) (VNC)") }
+        catch { unsaved[machine.id] = fresh }
+        return fresh
+    }
+
+    /// Letters and digits only: it travels inside a shell line. None that look alike.
+    static func newPassword() -> String {
+        let letters = Array("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        return String((0..<passwordLength).map { _ in letters.randomElement()! })
+    }
+
+    @MainActor static func forget(_ id: UUID) {
+        try? store.delete(id)
+        unsaved[id] = nil
+    }
     static let port = 5900          // full colour (native depth)
     static let fastPort = 5901      // "Fast": AmiVNC -a, BGR233 = 1 byte/pixel
 
@@ -54,7 +86,7 @@ enum VNCLauncher {
     /// Idempotent: if the server is already up (port in use) the second start
     /// just exits harmlessly.
     @discardableResult
-    static func startServer(_ client: AmigaClient, fast: Bool = false) async -> Result {
+    static func startServer(_ client: AmigaClient, password: String, fast: Bool = false) async -> Result {
         // 1. Write the password file (AmiVNC -p… sets it and exits).
         _ = try? await client.exec("\(exe) -p\(password)", deadline: 20)
         // 2. Start the server detached. The `<NIL:` is load-bearing: without a

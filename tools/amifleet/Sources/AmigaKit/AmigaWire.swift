@@ -288,6 +288,11 @@ public struct AmigaClient: Sendable {
 
         let fd = socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
         guard fd >= 0 else { throw AmigaWireError.unreachable("socket: \(errnoText())") }
+        // The agent may answer and hang up while a body is still being sent.
+        // Writing on then is an error to report; by default it would be a
+        // signal that ends the whole app.
+        var quiet: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size))
 
         // Non-blocking connect with a real deadline, then back to blocking.
         let flags = fcntl(fd, F_GETFL, 0)

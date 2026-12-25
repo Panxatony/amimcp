@@ -1,4 +1,4 @@
-// SettingsView.swift — the Settings window (⌘,): theme and language.
+// SettingsView.swift — the Settings window (⌘,): theme, language, CPU load.
 
 import SwiftUI
 import AmigaKit
@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.language) private var t
     @AppStorage(Theme.defaultsKey) private var themeSetting = Theme.standard
     @AppStorage(Language.defaultsKey) private var languageSetting = Language.Setting.system
+    @AppStorage(Fleet.loadKey) private var showLoad = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,6 +30,12 @@ struct SettingsView: View {
                 }
             }
             .labelsHidden()
+            Toggle(t("Show CPU load", "CPU-Last anzeigen"), isOn: $showLoad)
+                .font(theme.font())
+            Text(t("Needs agent 0.18. While this is on, a small program on the Amiga measures the load. Switched off, it ends after about 15 seconds.",
+                   "Braucht Agent 0.18. Solange das an ist, misst ein kleines Programm auf dem Amiga die Last. Ausgeschaltet endet es nach etwa 15 Sekunden."))
+                .font(theme.font(10)).foregroundColor(theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             Text(t("macOS's own menu items change language the next time amifleet starts.",
                    "Die Standardmenüs von macOS wechseln die Sprache beim nächsten Start von amifleet."))
                 .font(theme.font(10)).foregroundColor(theme.secondaryText)

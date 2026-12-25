@@ -17,7 +17,7 @@ In English and German.
 
 - **Fleet board** — one beveled tile per machine, polled every 5 s: online
   light, latency, agent version, CPU, Kickstart, Chip/Fast RAM with fill bars,
-  uptime and a curve of the CPU load (agent 0.18+). A machine that drops offline keeps
+  uptime and a curve of the CPU load (agent 0.18+; can be switched off in Settings). A machine that drops offline keeps
   showing its last good report, greyed.
 - **Scan LAN** — sweeps the /24 of your first configured machine for port 7846
   and adds every agent it finds.
@@ -48,7 +48,10 @@ In English and German.
   on the Amiga: VNC-DES auth, incremental updates, live mouse + keyboard. If
   AmiVNC isn't installed, the window offers to install it with `amipkg install
   amivnc` on request. Needs a standard Intuition/RTG screen (planar or
-  8/16/32-bit RTG); for anything else, use **Screen** above.
+  8/16/32-bit RTG); for anything else, use **Screen** above. amifleet gives
+  each Amiga a VNC password of its own and keeps it in the keychain. AmiVNC
+  keeps running after the window closes, and anybody in your network can reach
+  its port, so this password is all that guards it.
 
 ## Run it
 

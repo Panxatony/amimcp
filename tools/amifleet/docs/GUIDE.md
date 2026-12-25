@@ -76,7 +76,8 @@ Two ways to add machines:
   (for example a local FS-UAE mapped to `127.0.0.1`).
 
 Your list is saved between launches. Right-click any tile to **Edit…** its
-token or **Remove** it.
+token or **Remove…** it. Removing asks first: it deletes the token from the
+keychain and empties the windows that are open for that Amiga.
 
 ---
 
@@ -93,6 +94,7 @@ Each tile polls its machine every few seconds and shows:
 - with agent 0.18 or later, the **uptime** since the last start and the **CPU load**
   as a curve over the last five minutes. **Report** shows it larger. The agent measures
   only while amifleet asks and counts its own work, such as reading the screen.
+  You can switch the CPU load off in **Settings**.
 
 A machine that goes offline keeps its last-known details (greyed) and shows why
 it can't be reached — `Host is down`, `connect timeout`, and so on — so you can
@@ -102,6 +104,11 @@ Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
 **Tasks**. Right-click the tile for **Report**, **Boot sequence**, **Packages**,
 **VNC** and **ARexx**. **Refresh**
 in the toolbar re-polls everything now.
+
+**VNC** starts AmiVNC on the Amiga with a password that amifleet makes up for that
+Amiga and keeps in the keychain. AmiVNC goes on running after you close the window.
+Files dropped on the VNC picture go to the drawer under the pointer, and amifleet
+asks before it replaces one there.
 
 **Files** on a tile browses the Amiga's drives; **Volumes** lists them all, the RAM
 Disk included, or type a path such as `RAM:` and press Return. ✎ or a double-click opens a text
@@ -132,12 +139,14 @@ Shell, screen and files are refused until then (agent 0.17+).
 Right-click a tile and choose **Restart Amiga…** to reboot it (agent 0.15+). It
 comes back on the board only if amiagent starts at boot.
 
-**Settings** (⌘,) holds two choices, both applied at once and remembered:
+**Settings** (⌘,) holds three choices, all applied at once and remembered:
 
 - **Theme** — *Workbench 1.2*, *Workbench 3* (the default) or *macOS*, which
   follows your light/dark setting. Also in the menu bar under **View → Theme**.
 - **Language** — German or English; by default amifleet follows the system
   language. macOS's own menu items follow at the next launch.
+- **Show CPU load** — on by default. Off, amifleet no longer asks for it, and the
+  measuring program on the Amiga ends after about 15 seconds. The uptime stays.
 
 ---
 

@@ -80,20 +80,37 @@ final class RFBSession: ObservableObject {
 
     private func launchAndStream() async {
         phase = .starting; statusLine = Language.t("starting AmiVNC…", "starte AmiVNC…")
-        await VNCLauncher.startServer(machine.client, fast: fast)
+        let password = VNCLauncher.password(for: machine)
+        await VNCLauncher.startServer(machine.client, password: password, fast: fast)
         let client = RFBClient(host: machine.host, port: UInt16(VNCLauncher.activePort(fast: fast)))
         self.client = client
         loop = Task.detached(priority: .userInitiated) { [weak self] in
-            await self?.run(client: client, password: VNCLauncher.password)
+            await self?.run(client: client, password: password)
         }
     }
 
-    private nonisolated func run(client: RFBClient, password: String) async {
+    private nonisolated func run(client: RFBClient, password: String, old: Bool = false) async {
         do {
-            try client.handshake(password: password)
+            do {
+                try client.handshake(password: password)
+            } catch RFBError.authFailed where !old {
+                // An AmiVNC that an earlier amifleet started keeps the password
+                // of that time until the Amiga restarts.
+                client.close()
+                let again = RFBClient(host: client.host, port: client.port)
+                let ours = await MainActor.run { () -> Bool in
+                    guard self.client === client else { return false }
+                    self.client = again
+                    return true
+                }
+                if ours { await run(client: again, password: VNCLauncher.oldPassword, old: true) }
+                return
+            }
             await MainActor.run {
                 self.screenSize = CGSize(width: client.width, height: client.height)
                 self.statusLine = "\(client.width)×\(client.height) — \(client.name.trimmingCharacters(in: .whitespaces))"
+                    + (old ? Language.t(" — still the old, well-known VNC password: restart the Amiga",
+                                        " — noch das alte, bekannte VNC-Passwort: Amiga neu starten") : "")
                 self.phase = .streaming
             }
             try client.requestUpdate(incremental: false)
@@ -151,30 +168,37 @@ final class RFBSession: ObservableObject {
     func upload(urls: [URL], atAmigaPoint p: CGPoint) {
         Task {
             let dest = await Self.resolveDrawer(at: p, client: machine.client)
-            var done: [String] = []
-            var failed: String?
-            for (i, url) in urls.enumerated() {
-                guard let data = try? Data(contentsOf: url) else { continue }
-                let name = url.lastPathComponent
-                let path = dest.hasSuffix(":") || dest.hasSuffix("/") ? dest + name : "\(dest)/\(name)"
-                let tag = urls.count > 1 ? "[\(i + 1)/\(urls.count)] " : ""
-                let showPct = data.count > AmigaClient.uploadChunk       // only big files chunk
-                toast = "↑ \(tag)\(name) → \(dest)…"
-                do {
-                    try await machine.client.sendFile(path, data) { frac in
-                        Task { @MainActor in
-                            self.toast = showPct ? "↑ \(tag)\(name) → \(dest)  \(Int(frac * 100))%"
-                                                 : "↑ \(tag)\(name) → \(dest)…"
+            var done: [String] = [], problems: [String] = []
+            do {
+                // The same care as in the files window: what cannot go is
+                // named, and nothing is replaced without a yes.
+                let plan = UploadPlan(urls, into: try await machine.client.listDir(dest))
+                problems = plan.problems
+                guard let items = plan.replacing.isEmpty ? plan.items : FilesModel.askReplace(plan, dest) else {
+                    showToast(Language.t("nothing uploaded", "nichts hochgeladen"))
+                    return
+                }
+                for (i, item) in items.enumerated() {
+                    let name = item.name
+                    let tag = items.count > 1 ? "[\(i + 1)/\(items.count)] " : ""
+                    toast = "↑ \(tag)\(name) → \(dest)…"
+                    do {
+                        let data = try Data(contentsOf: item.source)
+                        let showPct = data.count > AmigaClient.uploadChunk       // only big files chunk
+                        try await machine.client.sendFile(FilesModel.join(dest, name), data) { frac in
+                            Task { @MainActor in
+                                if showPct, frac < 1 { self.toast = "↑ \(tag)\(name) → \(dest)  \(Int(frac * 100))%" }
+                            }
                         }
-                    }
-                    done.append(name)
-                } catch { failed = "\(name) (\(error.localizedDescription))" }
+                        done.append(name)
+                    } catch { problems.append("\(name): \(error.localizedDescription)") }
+                }
+            } catch {
+                problems.append(Language.t("can’t read \(dest): \(error.localizedDescription)",
+                                           "\(dest) nicht lesbar: \(error.localizedDescription)"))
             }
-            if let failed {
-                showToast(Language.t("✗ upload failed: \(failed)", "✗ Hochladen fehlgeschlagen: \(failed)"))
-            } else if !done.isEmpty {
-                showToast("↑ \(done.joined(separator: ", ")) → \(dest)")
-            }
+            if done.isEmpty { toast = nil } else { showToast("↑ \(done.joined(separator: ", ")) → \(dest)") }
+            if !problems.isEmpty { FilesModel.report(problems) }
         }
     }
 

@@ -15,6 +15,7 @@ struct FleetView: View {
     @State private var rebooting: Machine?        // confirming "Restart"
     @State private var rebootError: String?
     @State private var forgetting: Machine?       // confirming "Forget certificate"
+    @State private var removing: Machine?         // confirming "Remove"
 
     private let columns = [GridItem(.adaptive(minimum: 340), spacing: 12)]
 
@@ -68,7 +69,7 @@ struct FleetView: View {
                                         Button(t("Forget certificate…", "Zertifikat vergessen…")) { forgetting = m }
                                     }
                                     Divider()
-                                    Button(t("Remove", "Entfernen"), role: .destructive) { fleet.remove(m) }
+                                    Button(t("Remove…", "Entfernen…"), role: .destructive) { removing = m }
                                 }
                         }
                     }
@@ -98,6 +99,17 @@ struct FleetView: View {
         .alert(t("Restart failed", "Neustart fehlgeschlagen"),
                isPresented: Binding(get: { rebootError != nil }, set: { if !$0 { rebootError = nil } })) {
         } message: { Text(rebootError ?? "") }
+        .alert(t("Remove \(removing?.name ?? "") from amifleet?", "\(removing?.name ?? "") aus amifleet entfernen?"),
+               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { m in
+            Button(t("Remove", "Entfernen"), role: .destructive) { fleet.remove(m) }
+            Button(t("Cancel", "Abbrechen"), role: .cancel) {}
+        } message: { _ in
+            Text(t("Its token is deleted from the keychain, and its open windows go empty: "
+                   + "save what you are editing there first. Nothing changes on the Amiga.",
+                   "Sein Token wird aus dem Schlüsselbund gelöscht, und seine offenen Fenster werden leer: "
+                   + "Sichere vorher, was du dort bearbeitest. Auf dem Amiga ändert sich nichts."))
+        }
         .alert(t("Forget the TLS certificate of \(forgetting?.name ?? "")?", "TLS-Zertifikat von \(forgetting?.name ?? "") vergessen?"),
                isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
                presenting: forgetting) { m in
@@ -203,8 +215,8 @@ struct MachineTile: View {
                     } else {
                         row("RAM", status.ramLine())
                     }
+                    if status.online, let up = status.uptime { row("Uptime", AmigaLoad.duration(up)) }
                     if status.online, let load = status.load {
-                        if let up = load.uptime { row("Uptime", AmigaLoad.duration(up)) }
                         HStack(spacing: 6) {
                             Text(t("Load", "Last")).font(theme.font(11)).foregroundColor(theme.secondaryText)
                                 .frame(width: 44, alignment: .leading)
