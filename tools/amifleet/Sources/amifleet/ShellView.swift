@@ -116,7 +116,7 @@ struct ShellView: View {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             do {
                 guard let out = try await machine.client.output(of: job) else { continue }
-                finish(job, out.trimmingCharacters(in: .whitespacesAndNewlines))
+                finish(job, AmigaText.console(out).trimmingCharacters(in: .whitespacesAndNewlines))
                 return
             } catch AmigaWireError.refused(let why) {
                 if !Task.isCancelled { jobNote = why }
@@ -161,7 +161,7 @@ struct ShellView: View {
                 switch try await machine.client.execFollowing(cmd) {
                 case .finished(let rc, let out):
                     transcript.append(ShellEntry(command: cmd, rc: rc,
-                        output: out.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        output: AmigaText.console(out).trimmingCharacters(in: .whitespacesAndNewlines)))
                 case .running(let started):
                     jobNote = ""
                     job = started

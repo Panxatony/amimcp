@@ -102,3 +102,23 @@ final class FileListTests: XCTestCase {
         catch AmigaWireError.refused {}
     }
 }
+
+final class ConsoleTextTests: XCTestCase {
+    func testCodesGoAndCursorMovesAreCarriedOut() {
+        let csi = "\u{9B}", esc = "\u{1B}["
+        XCTAssertEqual(AmigaText.console("plain\ntext\tx"), "plain\ntext\tx")
+        XCTAssertEqual(AmigaText.console("\(esc)1mbold\(esc)0m and \(csi)33mcolour\(csi)31;40m"), "bold and colour")
+        XCTAssertEqual(AmigaText.console("\(csi)0 pcursor off"), "cursor off")
+        // A progress line as an archiver writes it: the count is written over.
+        let progress = " Testing: (       0/    5943)  README.txt\(csi)K\r\(csi)11C    2048\r\(csi)11C    5943\r\(csi)27m\n7 files tested, all files OK.\(csi)K\n"
+        XCTAssertEqual(AmigaText.console(progress), " Testing: (    5943/    5943)  README.txt\n7 files tested, all files OK.\n")
+        XCTAssertEqual(AmigaText.console("abcdef\r\(csi)2CX"), "abXdef")
+        XCTAssertEqual(AmigaText.console("abcdef\r\(csi)3C\(csi)K"), "abc")
+        XCTAssertEqual(AmigaText.console("abc\u{8}\u{8}X"), "aXc")
+        XCTAssertEqual(AmigaText.console("ab\(csi)3Dc"), "cb")                 // not left of the margin
+        XCTAssertEqual(AmigaText.console("Größe \u{7}\u{0}ok\(esc)"), "Größe ok")  // bell, NUL, a cut-off code
+        XCTAssertEqual(AmigaText.console("a\(esc)cb"), "ab")
+        XCTAssertEqual(AmigaText.console("trailing   \nx"), "trailing\nx")
+        XCTAssertEqual(AmigaText.console(""), "")
+    }
+}

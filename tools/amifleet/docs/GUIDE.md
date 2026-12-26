@@ -193,7 +193,7 @@ comes back on the board only if amiagent starts at boot.
 **Shell** opens an AmigaDOS shell. Type a command
 (`Dir SYS:`, `Version`, `Avail`, `List Work:`…), press Return, and you get the
 return code and captured output, exactly as if you were at the machine. Output
-on OS 3.2+ includes stderr.
+on OS 3.2+ includes stderr. Colour codes are left out of what a program prints, and a progress line it wrote over several times is shown as it stood at the end.
 
 A command that takes longer than five seconds carries on in the background, and
 its output appears when it ends (without a return code). Meanwhile the bar above

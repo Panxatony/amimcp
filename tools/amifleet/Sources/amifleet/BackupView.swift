@@ -262,7 +262,7 @@ struct BackupView: View {
                         Text(path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer(minLength: 4)
                         Button(t("Restore…", "Wiederherstellen…")) { askRestore(path, source) }
-                            .buttonStyle(.link).disabled(!online || model.running)
+                            .themedButton().disabled(!online || model.running)
                     }
                 }
                 if paths.count > 300 {
@@ -294,9 +294,10 @@ struct BackupView: View {
         alert.informativeText = t(
             "The file as it was on \(state.manifest.taken.formatted(date: .numeric, time: .shortened)) replaces what is there now.",
             "Die Datei vom \(state.manifest.taken.formatted(date: .numeric, time: .shortened)) ersetzt, was jetzt dort liegt.")
-        alert.addButton(withTitle: t("Restore", "Wiederherstellen")).hasDestructiveAction = true
+        // As where a file is deleted: Cancel is the button Return presses.
         alert.addButton(withTitle: t("Cancel", "Abbrechen"))
-        if alert.runModal() == .alertFirstButtonReturn { model.restore(path, from: state) }
+        alert.addButton(withTitle: t("Restore", "Wiederherstellen")).hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { model.restore(path, from: state) }
     }
 
     private func askTrash(_ state: BackupState) {
@@ -304,8 +305,8 @@ struct BackupView: View {
         alert.messageText = t("Move this backup to the Trash?", "Diese Sicherung in den Papierkorb legen?")
         alert.informativeText = t("The other backups stay whole: each has its own copy of every file.",
                                   "Die anderen Sicherungen bleiben vollständig, jede hat ihre eigene Kopie jeder Datei.")
-        alert.addButton(withTitle: t("Move to Trash", "In den Papierkorb")).hasDestructiveAction = true
         alert.addButton(withTitle: t("Cancel", "Abbrechen"))
-        if alert.runModal() == .alertFirstButtonReturn { model.trash(state) }
+        alert.addButton(withTitle: t("Move to Trash", "In den Papierkorb")).hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { model.trash(state) }
     }
 }
