@@ -133,6 +133,10 @@
                            * (the Amiga's clock, seconds), state (the file given
                            * with STATE=, or "off") and one prev= line for each
                            * state the run before this one wrote down. */
+#define CMD_CLIPGET 0x20  /* empty. Reply: the text on the clipboard (unit 0),
+                           * as it is there; empty if there is none. */
+#define CMD_CLIPPUT 0x21  /* the text. It replaces what is on the clipboard.
+                           * Reply empty. At most the 8 KiB of a command. */
 #define CLAIM_PREEMPT 0x01  /* take the lease from a holder of LOWER priority;
                              * the holder goes back to the head of the queue
                              * and is told on its next request */
@@ -227,6 +231,6 @@
 #define SHOTF_HAM 0x01  /* HAM6 (depth 6) or HAM8 (depth 8): decode on the Mac */
 #define SHOTF_EHB 0x02  /* Extra Half-Brite: colours 32-63 are 0-31 halved */
 
-#define AMIAGENT_VERSION "0.19.0"
+#define AMIAGENT_VERSION "0.20.0"
 
 #endif /* AMIMCP_PROTO_H */

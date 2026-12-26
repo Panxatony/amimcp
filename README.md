@@ -170,6 +170,9 @@ Options: `PORT/N` (default 7846), `TOKEN/K`, `QUIET/S`, `VERBOSE/S`,
 (a small file that says how the machine was doing before a crash, and how often
 to write it; off unless given).
 
+From 0.20 a client can read and set the text on the Amiga's **clipboard**
+(`CLIPGET`, `CLIPPUT`). The agent never looks at the clipboard by itself.
+
 amiagent is a **commodity** (0.17+): it is listed in *Exchange*, where
 unticking *Active* **pauses** the machine — every command is refused with a
 "paused" answer until you tick it again — and *Remove* stops the agent.

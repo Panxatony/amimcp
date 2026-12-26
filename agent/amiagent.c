@@ -65,6 +65,8 @@ typedef long ssize_t;
 #include <rexx/storage.h>
 #include <rexx/rxslib.h>
 #include <proto/rexxsyslib.h>
+#include <libraries/iffparse.h>
+#include <proto/iffparse.h>
 
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -85,7 +87,7 @@ typedef long ssize_t;
  * "Version: ?" — which is what an icon-started agent looked like until now.
  * `used` keeps -Os from discarding a string nothing references. */
 static const char __attribute__((used)) verstag[] =
-    "$VER: amiagent " AMIAGENT_VERSION " (23.12.2026)";
+    "$VER: amiagent " AMIAGENT_VERSION " (26.12.2026)";
 
 #ifdef AMIAGENT_SSL
 #include <proto/amisslmaster.h>
@@ -1999,6 +2001,111 @@ static char *g_state_prev;          /* the run before this one, as found */
 static UBYTE g_state_cmd;           /* the command served last */
 static char g_state_text[STATE_MAXFILE];
 
+
+/* ------------------------------------------------------------------
+ * The clipboard (CLIPGET, CLIPPUT)
+ *
+ * Text on the Amiga's clipboard is an IFF FORM FTXT with the characters in
+ * CHRS chunks; iffparse.library reads and writes it. Only unit 0, the one
+ * every program uses, and only text. A client asks for it or sets it; the
+ * agent never looks at the clipboard by itself, so nothing copied on either
+ * side travels without somebody asking.
+ * ------------------------------------------------------------------ */
+
+struct Library *IFFParseBase = NULL;   /* opened per call, like RexxSysBase */
+
+#define CLIP_FTXT MAKE_ID('F','T','X','T')
+#define CLIP_CHRS MAKE_ID('C','H','R','S')
+#define CLIP_MAX  (256UL * 1024)       /* more than that is not a snippet */
+
+/* The clipboard as an IFF stream, or NULL with *why set. *empty says that
+ * the reason is only that nothing is on it. */
+static struct IFFHandle *clip_open(LONG mode, const char **why, int *empty)
+{
+    struct IFFHandle *iff;
+
+    *empty = 0;
+    IFFParseBase = OpenLibrary((STRPTR)"iffparse.library", 37);
+    if (!IFFParseBase) { *why = "iffparse.library does not open"; return NULL; }
+    iff = AllocIFF();
+    if (!iff) *why = "out of memory";
+    else {
+        iff->iff_Stream = (ULONG)OpenClipboard(PRIMARY_CLIP);
+        if (!iff->iff_Stream) *why = "clipboard.device does not open";
+        else {
+            InitIFFasClip(iff);
+            if (OpenIFF(iff, mode) == 0) return iff;
+            /* Reading a clipboard nobody has written to fails here. */
+            *why = "the clipboard cannot be used";
+            *empty = (mode == IFFF_READ);
+            CloseClipboard((struct ClipboardHandle *)iff->iff_Stream);
+        }
+        FreeIFF(iff);
+    }
+    CloseLibrary(IFFParseBase); IFFParseBase = NULL;
+    return NULL;
+}
+
+static void clip_close(struct IFFHandle *iff)
+{
+    CloseIFF(iff);
+    CloseClipboard((struct ClipboardHandle *)iff->iff_Stream);
+    FreeIFF(iff);
+    CloseLibrary(IFFParseBase); IFFParseBase = NULL;
+}
+
+/* Reply: the text, as it is on the clipboard. Empty if there is none, or
+ * something that is not text. */
+static int do_clipget(int sock)
+{
+    struct IFFHandle *iff;
+    const char *why = "";
+    static UBYTE piece[1024];
+    struct buf b;
+    int empty, ok = 1, big = 0;
+
+    iff = clip_open(IFFF_READ, &why, &empty);
+    if (!iff) return empty ? send_resp(sock, ST_OK, NULL, 0) : send_err(sock, why);
+    buf_init(&b);
+    if (StopChunk(iff, CLIP_FTXT, CLIP_CHRS) == 0) {
+        while (ok && !big && ParseIFF(iff, IFFPARSE_SCAN) == 0) {
+            LONG n;
+            while (ok && !big && (n = ReadChunkBytes(iff, piece, sizeof piece)) > 0) {
+                if (b.len + (ULONG)n > CLIP_MAX) big = 1;
+                else ok = buf_add(&b, piece, (ULONG)n);
+            }
+        }
+    }
+    clip_close(iff);
+    if (!ok) { buf_free(&b); return send_err(sock, "out of memory"); }
+    if (big) { buf_free(&b); return send_err(sock, "more than 256 KiB of text on the clipboard"); }
+    ok = send_resp(sock, ST_OK, b.p, b.len);
+    buf_free(&b);
+    return ok;
+}
+
+/* Payload: the text. It replaces what is on the clipboard. */
+static int do_clipput(int sock, const UBYTE *body, ULONG len)
+{
+    struct IFFHandle *iff;
+    const char *why = "";
+    ULONG i;
+    int empty, ok;
+
+    if (len == 0) return send_err(sock, "CLIPPUT needs text");
+    for (i = 0; i < len; i++)
+        if (body[i] == 0) return send_err(sock, "CLIPPUT takes text, and a NUL is none");
+    iff = clip_open(IFFF_WRITE, &why, &empty);
+    if (!iff) return send_err(sock, why);
+    ok = PushChunk(iff, CLIP_FTXT, ID_FORM, IFFSIZE_UNKNOWN) == 0
+      && PushChunk(iff, 0, CLIP_CHRS, IFFSIZE_UNKNOWN) == 0
+      && WriteChunkBytes(iff, (APTR)body, (LONG)len) == (LONG)len
+      && PopChunk(iff) == 0
+      && PopChunk(iff) == 0;
+    clip_close(iff);
+    return ok ? send_resp(sock, ST_OK, NULL, 0) : send_err(sock, "the clipboard did not take the text");
+}
+
 static const char *cmd_name(UBYTE code);
 
 static ULONG task_count(void)
@@ -2977,6 +3084,19 @@ static void input_post(struct InputEvent *ie)
  * driver after them, without special cases. Measured after: all five land on
  * the pixel asked for (SuperHires to the nearest even X, the pointer's own
  * granularity there). */
+/* Which mouse buttons the client holds down. A real mouse says so in the
+ * qualifier of every event while a button is held, and a program that reads
+ * raw input goes by that: without it the console never saw a drag and marked
+ * no text, though Intuition, which keeps its own count, dragged windows. */
+static UWORD g_held = 0;
+
+static UWORD held_bit(UBYTE button)
+{
+    if (button == IN_BTN_RIGHT) return IEQUALIFIER_RBUTTON;
+    if (button == IN_BTN_MIDDLE) return IEQUALIFIER_MIDBUTTON;
+    return IEQUALIFIER_LEFTBUTTON;
+}
+
 static void input_move(WORD x, WORD y)
 {
     struct InputEvent ie;
@@ -3007,6 +3127,7 @@ static void input_move(WORD x, WORD y)
 
     ie_init(&ie);
     ie.ie_Class = IECLASS_POINTERPOS;   /* monitor mouse ticks, scaled above */
+    ie.ie_Qualifier = g_held;
     ie.ie_X = x;
     ie.ie_Y = y;
     input_post(&ie);
@@ -3029,7 +3150,7 @@ static void input_rmove_once(WORD dx, WORD dy)
     ie_init(&ie);
     ie.ie_Class = IECLASS_RAWMOUSE;
     ie.ie_Code = IECODE_NOBUTTON;
-    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE | g_held;
     ie.ie_X = dx;
     ie.ie_Y = dy;
     input_post(&ie);
@@ -3076,8 +3197,10 @@ static void input_button(UBYTE button, int down)
     ie_init(&ie);
     ie.ie_Class = IECLASS_RAWMOUSE;
     ie.ie_Code = button_code(button) | (down ? 0 : IECODE_UP_PREFIX);
+    if (down) g_held |= held_bit(button);
+    else      g_held &= (UWORD)~held_bit(button);
     /* Relative-mouse with a zero delta: a button change and nothing else. */
-    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE | g_held;
     ie.ie_X = 0;
     ie.ie_Y = 0;
     input_post(&ie);
@@ -4559,6 +4682,8 @@ static const char *cmd_name(UBYTE code)
     case CMD_LEASES:    return "LEASES";
     case CMD_LOAD:      return "LOAD";
     case CMD_LAST:      return "LAST";
+    case CMD_CLIPGET:   return "CLIPGET";
+    case CMD_CLIPPUT:   return "CLIPPUT";
     default:          return "?";
     }
 }
@@ -4760,6 +4885,8 @@ static void serve(int sock, const char *client)
         case CMD_INFO: do_info(sock); break;
         case CMD_LOAD: do_load(sock); break;
         case CMD_LAST: do_last(sock); break;
+        case CMD_CLIPGET: do_clipget(sock); break;
+        case CMD_CLIPPUT: do_clipput(sock, body, len); break;
         case CMD_SHOT: do_shot(sock, body, len); break;
         case CMD_HASH: do_hash(sock, body, len); break;
         case CMD_SCREENS: do_screens(sock); break;

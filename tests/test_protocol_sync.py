@@ -67,7 +67,7 @@ class TestProtocolSync(unittest.TestCase):
         for name in ("PING", "EXEC", "GET", "PUT", "LIST", "INFO", "SHOT", "INPUT",
                      "BREAK", "SCREENS", "POINTER", "HASH", "AUTH",
                      "ABANDON", "REBOOT", "GETRANGE", "PUTRANGE", "AS", "CLAIM", "RELEASE", "LEASES",
-                     "LOAD", "LAST"):
+                     "LOAD", "LAST", "CLIPGET", "CLIPPUT"):
             self.assertEqual(
                 self.c[f"CMD_{name}"],
                 getattr(amiga, f"CMD_{name}"),
@@ -100,7 +100,7 @@ class TestProtocolSync(unittest.TestCase):
     def test_every_command_constant_is_handled_by_the_daemon(self):
         src = read(os.path.join(HERE, "..", "agent", "amiagent.c"))
         for name in ("PING", "EXEC", "GET", "PUT", "LIST", "INFO", "SHOT", "INPUT", "BREAK",
-                     "PUTRANGE", "LOAD", "LAST"):
+                     "PUTRANGE", "LOAD", "LAST", "CLIPGET", "CLIPPUT"):
             self.assertIn(f"case CMD_{name}:", src, f"amiagent.c never handles CMD_{name}")
         self.assertIn("code == CMD_AUTH", src, "amiagent.c never handles CMD_AUTH")
         for name in ("AS", "CLAIM", "RELEASE", "LEASES"):

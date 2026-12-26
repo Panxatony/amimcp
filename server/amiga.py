@@ -55,6 +55,8 @@ CMD_RELEASE = 0x1C
 CMD_LEASES = 0x1D
 CMD_LOAD = 0x1E
 CMD_LAST = 0x1F
+CMD_CLIPGET = 0x20
+CMD_CLIPPUT = 0x21
 
 # CMD_CLAIM flags (agent/proto.h)
 CLAIM_PREEMPT = 0x01
@@ -547,6 +549,17 @@ class Amiga:
             else:
                 out[key] = value
         return out
+
+    def clip_get(self) -> str:
+        """The text on the Amiga's clipboard; empty if there is none or it
+        holds something else. Needs agent 0.20."""
+        return self._request(CMD_CLIPGET).decode("latin-1")
+
+    def clip_put(self, text: str) -> None:
+        """Put text on the Amiga's clipboard in place of what is there. A
+        character the Amiga has no byte for raises UnicodeEncodeError; at most
+        8 KiB. Needs agent 0.20."""
+        self._request(CMD_CLIPPUT, text.encode("latin-1"))
 
     def rexx_ports(self) -> list[str]:
         """List the Amiga's public message ports — what ARexx can `address`."""

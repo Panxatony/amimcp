@@ -76,6 +76,8 @@ exception: it precedes the real request on the same connection.
 | 0x1D | `LEASES` | *(empty)* | `key=value` lines |
 | 0x1E | `LOAD` | *(empty)* | `key=value` lines — see below |
 | 0x1F | `LAST` | *(empty)* | `key=value` lines for after a crash — see below |
+| 0x20 | `CLIPGET` | *(empty)* | The text on the clipboard — see below |
+| 0x21 | `CLIPPUT` | The text | *(empty)* — see below |
 
 Text payloads are **not** NUL-terminated; the frame length delimits them.
 
@@ -199,6 +201,24 @@ AmigaOS keeps no idle time, so a process at priority -128 measures what is left
 over. It exists only while somebody asks and ends 15 seconds after the last
 `LOAD`. Serving requests is work too: the agent's own share is part of the figure.
 Like `INFO`, `LOAD` is answered whoever holds the lease, and while paused.
+
+## `CLIPGET` and `CLIPPUT` (0.20)
+
+Text between the Amiga's clipboard and the client's.
+
+- `CLIPGET` answers with the text on clipboard unit 0, the one every program
+  uses: the `CHRS` chunks of the IFF `FORM FTXT` there, joined, as bytes in the
+  Amiga's character set. The reply is empty if the clipboard is empty or holds
+  something that is not text, such as a picture. More than 256 KiB is refused.
+- `CLIPPUT` puts its payload there as one `FORM FTXT` with one `CHRS` chunk and
+  replaces what was on the clipboard. Like every command but `PUT` and
+  `PUTRANGE` it is limited to 8 KiB. Empty text and a NUL byte are refused.
+- Both need `iffparse.library` 37, which is in ROM from AmigaOS 2.04 on.
+
+The agent never reads the clipboard by itself: text travels only when a client
+asks for it. Both commands wait for the lease like any other and are refused
+while the agent is paused. The text is not shown on the status board or in the
+log.
 
 ## `LAST` (0.19)
 
