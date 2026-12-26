@@ -124,4 +124,79 @@ final class BackupTests: XCTestCase {
         do { _ = try await task.value; XCTFail("ran to the end") } catch is CancellationError {}
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
     }
+
+    // ---- a whole state back ---------------------------------------------
+
+    private func file(_ size: Int, _ date: String = "01-Jan-99 00:00:00", _ bits: String = "----rwed") -> BackupManifest.File {
+        .init(size: size, date: date, protection: bits)
+    }
+
+    func testRestorePlanSendsWhatIsMissingOrDifferent() {
+        var m = BackupManifest(machine: "A1200", taken: Date(), roots: ["S:"])
+        m.files = ["S:same": file(3), "S:bigger": file(9), "S:older": file(3, "02-Feb-98 10:00:00"),
+                   "S:bits": file(3, "01-Jan-99 00:00:00", "----rw-d"), "S:Sub/gone": file(5), "S:Archived": file(3)]
+        let now: [String: BackupManifest.File] = [
+            "S:same": file(3), "S:bigger": file(4), "S:older": file(3), "S:bits": file(3),
+            "s:archived": file(3, "01-Jan-99 00:00:00", "---arwed"),      // another case, and only the archive bit differs
+            "S:new-since": file(1)]
+        let plan = RestorePlan(state: m, now: now)
+        XCTAssertEqual(plan.send, ["S:bigger", "S:bits", "S:older", "S:Sub/gone"])
+        XCTAssertEqual(plan.missing, 1)
+        XCTAssertEqual(plan.same, 2)
+        XCTAssertEqual(plan.extra, ["S:new-since"])
+        XCTAssertEqual(plan.bytes, 9 + 3 + 3 + 5)
+        XCTAssertTrue(RestorePlan(state: m, now: m.files).send.isEmpty)
+    }
+
+    func testDrawersAboveAndDates() {
+        XCTAssertEqual(BackupStore.drawers(above: "Work:a/b/c").map { "\($0.dir)|\($0.name)" }, ["Work:|a", "Work:a|b"])
+        XCTAssertTrue(BackupStore.drawers(above: "S:Startup-Sequence").isEmpty)
+        XCTAssertEqual(BackupStore.setDateArgument("25-Dec-26 21:04:11"), "25-Dec-26 21:04:11")
+        XCTAssertEqual(BackupStore.setDateArgument("25-Dez-26 21:04:11"), "25-Dez-26 21:04:11")
+        for bad in ["Today 21:04:11", "Heute 21:04:11", "", "25-Dec-26", "25-Dec-26 21:04:11\nDelete x", "25-Dec-26 21:04:11 ALL", "1-\"-2 1:2:3"] {
+            XCTAssertNil(BackupStore.setDateArgument(bad), bad)
+        }
+    }
+
+    func testScheduleIsDue() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertFalse(BackupSchedule.off.isDue(last: nil, now: now))
+        XCTAssertTrue(BackupSchedule.daily.isDue(last: nil, now: now))
+        XCTAssertFalse(BackupSchedule.daily.isDue(last: now.addingTimeInterval(-23 * 3600), now: now))
+        XCTAssertTrue(BackupSchedule.daily.isDue(last: now.addingTimeInterval(-24 * 3600), now: now))
+        XCTAssertFalse(BackupSchedule.weekly.isDue(last: now.addingTimeInterval(-6 * 24 * 3600), now: now))
+        XCTAssertTrue(BackupSchedule.weekly.isDue(last: now.addingTimeInterval(-8 * 24 * 3600), now: now))
+        XCTAssertTrue(BackupSchedule.daily.isDue(last: now.addingTimeInterval(3600), now: now))     // the clock went back
+    }
+
+    func testAWholeStateGoesBackToTheAgent() async throws {
+        let port = UInt16.random(in: 20000...48000)
+        let agent = try TestAgent("serial_agent.py", port: port, mode: "new")
+        let client = AmigaClient(host: "127.0.0.1", port: port)
+        defer { agent.stop(); client.forgetCertificate() }
+
+        var m = BackupManifest(machine: "A1200", taken: Date(), roots: ["RAM:"])
+        m.files = ["RAM:same": file(4), "RAM:changed": file(5), "RAM:missing": file(6)]
+        let url = dir.appendingPathComponent("state")
+        try FileManager.default.createDirectory(at: url.appendingPathComponent("files/RAM"), withIntermediateDirectories: true)
+        for (name, text) in [("same", "same"), ("changed", "after"), ("missing", "back!!")] {
+            try Data(text.utf8).write(to: url.appendingPathComponent("files/RAM/\(name)"))
+        }
+        let state = BackupState(url: url, manifest: m)
+        try await client.putFile("RAM:same", Data("same".utf8))
+        try await client.putFile("RAM:changed", Data("before it".utf8))
+        try await client.putFile("RAM:stays", Data("x".utf8))
+
+        let plan = try await client.restorePlan(for: state)
+        XCTAssertEqual(plan.send, ["RAM:changed", "RAM:missing"])
+        XCTAssertEqual(plan.extra, ["RAM:log", "RAM:stays"])                // the test agent's own log lies there too
+        let failed = try await client.restore(plan, from: state) { _, _ in }
+        XCTAssertTrue(failed.isEmpty, "\(failed)")
+        func on(_ name: String) -> String? { try? String(contentsOf: agent.dir.appendingPathComponent(name), encoding: .utf8) }
+        XCTAssertEqual(on("changed"), "after")
+        XCTAssertEqual(on("missing"), "back!!")
+        XCTAssertEqual(on("stays"), "x")                                  // nothing is deleted
+        let again = try await client.restorePlan(for: state)
+        XCTAssertTrue(again.send.isEmpty)
+    }
 }

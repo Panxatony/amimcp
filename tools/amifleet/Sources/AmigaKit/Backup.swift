@@ -238,9 +238,95 @@ extension AmigaClient {
     }
 }
 
+/// What putting a whole state back would do: the files that are missing on
+/// the Amiga or differ from the state. Nothing is ever deleted there.
+public struct RestorePlan: Equatable, Sendable {
+    /// Missing or different on the Amiga, in the order they are sent.
+    public var send: [String] = []
+    public var missing = 0
+    public var same = 0
+    /// On the Amiga under the state's drawers but not in the state. Left alone.
+    public var extra: [String] = []
+    public var bytes = 0
+
+    public init(state: BackupManifest, now: [String: BackupManifest.File]) {
+        func bits(_ f: BackupManifest.File) -> String { f.protection.filter { $0 != "a" && $0 != "-" } }
+        // The Amiga does not tell "s:x" from "S:X".
+        let there = Dictionary(now.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+        for (path, file) in state.files {
+            if let has = there[path.lowercased()] {
+                if has.size == file.size, has.date == file.date, bits(has) == bits(file) { same += 1; continue }
+            } else {
+                missing += 1
+            }
+            send.append(path); bytes += file.size
+        }
+        let kept = Set(state.files.keys.map { $0.lowercased() })
+        extra = now.keys.filter { !kept.contains($0.lowercased()) }.sorted { $0.lowercased() < $1.lowercased() }
+        send.sort { $0.lowercased() < $1.lowercased() }
+    }
+}
+
+extension BackupStore {
+    /// The drawers above `path`, outermost first: "Work:a/b/c" has "Work:a"
+    /// and "Work:a/b". Each as the drawer it is made in and its name.
+    public static func drawers(above path: String) -> [(dir: String, name: String)] {
+        guard let colon = path.firstIndex(of: ":") else { return [] }
+        var dir = String(path[...colon])
+        var out: [(String, String)] = []
+        for part in path[path.index(after: colon)...].split(separator: "/").dropLast() {
+            out.append((dir, String(part)))
+            dir = join(dir, String(part))
+        }
+        return out
+    }
+
+    /// "25-Dec-26 21:04:11" as LIST gave it and SetDate takes it; nil for
+    /// "Today" and the like, which mean another day by now.
+    public static func setDateArgument(_ date: String) -> String? {
+        let parts = date.split(separator: " ")
+        guard parts.count == 2, parts[0].split(separator: "-").count == 3, parts[1].split(separator: ":").count == 3,
+              date.allSatisfy({ $0.isLetter || $0.isNumber || " -:.".contains($0) }) else { return nil }
+        return date
+    }
+}
+
+extension AmigaClient {
+    /// What is on the Amiga now under the drawers of `state`, compared with it.
+    public func restorePlan(for state: BackupState,
+                            found: @escaping @Sendable (Int) -> Void = { _ in }) async throws -> RestorePlan {
+        let walked = try await BackupStore.walk(state.manifest.roots, list: { try await self.listDir($0) }, found: found)
+        if let (dir, why) = walked.failed.first {
+            throw AmigaWireError.refused(Language.t("\(dir) cannot be read: \(why)", "\(dir) ist nicht lesbar: \(why)"))
+        }
+        return RestorePlan(state: state.manifest, now: walked.files)
+    }
+
+    /// Put back every file of `plan`. Drawers that are missing are made first.
+    /// Answers with what could not be put back, and why.
+    public func restore(_ plan: RestorePlan, from state: BackupState,
+                        progress: @escaping @Sendable (Int, String) -> Void) async throws -> [String: String] {
+        var failed: [String: String] = [:]
+        var made = Set<String>()
+        for (n, path) in plan.send.enumerated() {
+            try Task.checkCancellation()
+            progress(n, path)
+            for (dir, name) in BackupStore.drawers(above: path) {
+                let drawer = BackupStore.join(dir, name).lowercased()
+                guard made.insert(drawer).inserted else { continue }
+                _ = try? await makeDir(in: dir, name)           // fails where it exists, which is fine
+            }
+            do { try await restore(path, from: state) }
+            catch is CancellationError { throw CancellationError() }
+            catch { failed[path] = error.localizedDescription }
+        }
+        return failed
+    }
+}
+
 extension AmigaClient {
     /// Put one file of a state back where it came from, with its protection
-    /// bits. The date becomes that of the restoring.
+    /// bits and its date.
     public func restore(_ path: String, from state: BackupState) async throws {
         guard let url = state.file(path), let meta = state.manifest.files[path] else {
             throw AmigaWireError.refused(Language.t("this state has no \(path)", "dieser Stand enthält \(path) nicht"))
@@ -248,5 +334,30 @@ extension AmigaClient {
         try await sendFile(path, try Data(contentsOf: url))
         let bits = meta.protection.filter { $0 != "-" && $0 != "a" }
         if !bits.isEmpty { _ = try? await exec("Protect \(Self.quoted(path)) \(bits)", deadline: 10) }
+        // Its date as it was, or the next comparison finds it changed.
+        if let date = BackupStore.setDateArgument(meta.date) {
+            _ = try? await exec("SetDate \(Self.quoted(path)) \(date)", deadline: 10)
+        }
+    }
+}
+
+/// How often an Amiga is backed up without being asked.
+public enum BackupSchedule: String, CaseIterable, Sendable {
+    case off, daily, weekly
+
+    public var interval: TimeInterval? {
+        switch self {
+        case .off: return nil
+        case .daily: return 24 * 3600
+        case .weekly: return 7 * 24 * 3600
+        }
+    }
+
+    /// Whether a run is due at `now`, the last one having been at `last`. A
+    /// clock that was set back does not hold the next run off for ever.
+    public func isDue(last: Date?, now: Date = Date()) -> Bool {
+        guard let interval else { return false }
+        guard let last, last <= now else { return true }
+        return now.timeIntervalSince(last) >= interval
     }
 }

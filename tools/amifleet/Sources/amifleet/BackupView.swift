@@ -14,6 +14,68 @@ final class BackupModel: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var status = ""
     @Published private(set) var failed = false
+    @Published var schedule: BackupSchedule {
+        didSet { UserDefaults.standard.set(schedule.rawValue, forKey: Self.scheduleKey(machine)) }
+    }
+    /// What "Restore all" found, waiting for the user's yes.
+    @Published var plan: (state: BackupState, plan: RestorePlan)?
+
+    /// Machines a backup or a restore is running for, in a window or by schedule.
+    static var busy = Set<UUID>()
+    static let done = Notification.Name("amifleet.backup.done")
+
+    static func scheduleKey(_ m: Machine) -> String { "amifleet.backup.schedule.\(m.id.uuidString)" }
+    static func ranKey(_ m: Machine) -> String { "amifleet.backup.ran.\(m.id.uuidString)" }
+    static func rootsKey(_ m: Machine) -> String { "amifleet.backup.roots.\(m.id.uuidString)" }
+    static func schedule(of m: Machine) -> BackupSchedule {
+        UserDefaults.standard.string(forKey: scheduleKey(m)).flatMap(BackupSchedule.init) ?? .off
+    }
+    static func roots(of m: Machine) -> String { UserDefaults.standard.string(forKey: rootsKey(m)) ?? defaultRoots }
+    static var base: URL {
+        UserDefaults.standard.string(forKey: baseKey).map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("amifleet Backups")
+    }
+    static func folder(of m: Machine, in base: URL) -> URL {
+        let name = m.name.map { "/:".contains($0) ? "-" : $0 }
+        return base.appendingPathComponent(String(name).isEmpty ? m.host : String(name))
+    }
+    /// When this Amiga was last backed up or found unchanged.
+    static func lastRun(of m: Machine) -> Date? {
+        let ran = UserDefaults.standard.object(forKey: ranKey(m)) as? Date
+        let newest = BackupStore.states(in: folder(of: m, in: base)).first?.manifest.taken
+        return [ran, newest].compactMap { $0 }.max()
+    }
+
+    /// A run nobody asked for. A state in which nothing changed is not kept.
+    static func runScheduled(_ m: Machine) async {
+        guard !busy.contains(m.id) else { return }
+        let roots = BackupStore.roots(from: roots(of: m))
+        guard !roots.isEmpty else { return }
+        busy.insert(m.id)
+        defer { busy.remove(m.id) }
+        let dir = folder(of: m, in: base)
+        let previous = BackupStore.states(in: dir).first
+        var note = ""
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let state = try await m.client.backUp(machine: m.name, roots: roots, into: dir, previous: previous) { _ in }
+            UserDefaults.standard.set(Date(), forKey: ranKey(m))
+            if let previous, state.manifest.failed.isEmpty,
+               BackupDiff(from: previous.manifest, to: state.manifest).isEmpty {
+                try? FileManager.default.removeItem(at: state.url)
+                note = Language.t("Checked by schedule: nothing changed.", "Nach Zeitplan geprüft: nichts geändert.")
+            } else {
+                note = Language.t("Backed up by schedule: \(state.manifest.files.count) files.",
+                                  "Nach Zeitplan gesichert: \(state.manifest.files.count) Dateien.")
+            }
+        } catch {
+            // Tried: the next attempt is a while off, not at every look.
+            UserDefaults.standard.set(Date().addingTimeInterval(3600 - (schedule(of: m).interval ?? 3600)), forKey: ranKey(m))
+            note = Language.t("Scheduled backup failed: \(error.localizedDescription)",
+                              "Sicherung nach Zeitplan fehlgeschlagen: \(error.localizedDescription)")
+        }
+        NotificationCenter.default.post(name: done, object: m.id, userInfo: ["note": note])
+    }
 
     static let baseKey = "amifleet.backup.folder"
     static let defaultRoots = "S:, DEVS:, ENVARC:"
@@ -24,18 +86,32 @@ final class BackupModel: ObservableObject {
 
     init(machine: Machine) {
         self.machine = machine
-        rootsKey = "amifleet.backup.roots.\(machine.id.uuidString)"
-        roots = UserDefaults.standard.string(forKey: rootsKey) ?? Self.defaultRoots
-        base = UserDefaults.standard.string(forKey: Self.baseKey).map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("amifleet Backups")
+        rootsKey = Self.rootsKey(machine)
+        roots = Self.roots(of: machine)
+        base = Self.base
+        schedule = Self.schedule(of: machine)
         reload()
     }
 
     /// The states of this Amiga: a folder by its name.
-    var folder: URL {
-        let name = machine.name.map { "/:".contains($0) ? "-" : $0 }
-        return base.appendingPathComponent(String(name).isEmpty ? machine.host : String(name))
+    var folder: URL { Self.folder(of: machine, in: base) }
+
+    /// A scheduled run ended while this window was open.
+    func scheduled(_ note: String) {
+        reload()
+        if !running { failed = false; status = note }
     }
+
+    private func begin() -> Bool {
+        guard !running, !Self.busy.contains(machine.id) else {
+            if !running { status = Language.t("A scheduled backup is running.", "Eine Sicherung nach Zeitplan läuft gerade.") }
+            return false
+        }
+        Self.busy.insert(machine.id)
+        running = true; failed = false
+        return true
+    }
+    private func end() { running = false; Self.busy.remove(machine.id) }
 
     func reload() {
         states = BackupStore.states(in: folder)
@@ -64,11 +140,12 @@ final class BackupModel: ObservableObject {
             status = Language.t("Name at least one drawer, like S: or Work:Tools.", "Mindestens einen Ordner angeben, etwa S: oder Work:Tools.")
             return
         }
-        running = true; failed = false
+        guard begin() else { return }
         status = Language.t("reading the drawers…", "lese die Ordner…")
         let (client, name, folder, previous) = (machine.client, machine.name, folder, states.first)
+        let ranKey = Self.ranKey(machine)
         job = Task {
-            defer { running = false; job = nil }
+            defer { end(); job = nil }
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let state = try await client.backUp(machine: name, roots: list, into: folder, previous: previous) { p in
@@ -79,6 +156,7 @@ final class BackupModel: ObservableObject {
                             : Language.t("\(p.done) of \(p.total): \(p.current)", "\(p.done) von \(p.total): \(p.current)")
                     }
                 }
+                UserDefaults.standard.set(Date(), forKey: ranKey)
                 reload()
                 selected = state.url
                 let (n, bad) = (state.manifest.files.count, state.manifest.failed.count)
@@ -97,12 +175,11 @@ final class BackupModel: ObservableObject {
     func cancel() { job?.cancel() }
 
     func restore(_ path: String, from state: BackupState) {
-        guard !running else { return }
-        running = true; failed = false
+        guard begin() else { return }
         status = Language.t("restoring \(path)…", "stelle \(path) wieder her…")
         let client = machine.client
         Task {
-            defer { running = false }
+            defer { end() }
             do {
                 try await client.restore(path, from: state)
                 status = Language.t("\(path) restored", "\(path) wiederhergestellt")
@@ -110,6 +187,62 @@ final class BackupModel: ObservableObject {
                 failed = true
                 status = Language.t("\(path) not restored: \(error.localizedDescription)",
                                     "\(path) nicht wiederhergestellt: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Look what putting `state` back would change; the view then asks.
+    func planRestore(of state: BackupState) {
+        guard begin() else { return }
+        status = Language.t("comparing with the Amiga…", "vergleiche mit dem Amiga…")
+        let client = machine.client
+        job = Task {
+            defer { end(); job = nil }
+            do {
+                let found = try await client.restorePlan(for: state) { n in
+                    Task { @MainActor in
+                        if self.running { self.status = Language.t("comparing with the Amiga, \(n) files so far…", "vergleiche mit dem Amiga, bisher \(n) Dateien…") }
+                    }
+                }
+                if found.send.isEmpty {
+                    status = Language.t("The Amiga has every file of this backup as it is here: nothing to restore.",
+                                        "Auf dem Amiga liegt jede Datei dieser Sicherung so wie hier: nichts wiederherzustellen.")
+                } else {
+                    status = ""
+                    plan = (state, found)
+                }
+            } catch is CancellationError {
+                status = Language.t("Cancelled.", "Abgebrochen.")
+            } catch {
+                failed = true
+                status = Language.t("Could not compare: \(error.localizedDescription)", "Vergleich fehlgeschlagen: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func restoreAll(_ found: RestorePlan, from state: BackupState) {
+        guard begin() else { return }
+        let client = machine.client
+        let total = found.send.count
+        job = Task {
+            defer { end(); job = nil }
+            do {
+                let bad = try await client.restore(found, from: state) { n, path in
+                    Task { @MainActor in
+                        if self.running { self.status = Language.t("restoring \(n + 1) of \(total): \(path)", "stelle wieder her, \(n + 1) von \(total): \(path)") }
+                    }
+                }
+                failed = !bad.isEmpty
+                status = Language.t("\(total - bad.count) files restored", "\(total - bad.count) Dateien wiederhergestellt")
+                    + (bad.isEmpty ? "" : Language.t(", \(bad.count) failed, first: \(bad.keys.sorted()[0]): \(bad[bad.keys.sorted()[0]] ?? "")",
+                                                     ", \(bad.count) fehlgeschlagen, zuerst: \(bad.keys.sorted()[0]): \(bad[bad.keys.sorted()[0]] ?? "")"))
+            } catch is CancellationError {
+                failed = true
+                status = Language.t("Cancelled: some files are restored, the rest is as it was.",
+                                    "Abgebrochen: ein Teil der Dateien ist wiederhergestellt, der Rest ist wie zuvor.")
+            } catch {
+                failed = true
+                status = Language.t("Restore failed: \(error.localizedDescription)", "Wiederherstellen fehlgeschlagen: \(error.localizedDescription)")
             }
         }
     }
@@ -167,6 +300,21 @@ struct BackupView: View {
                     Button(t("Choose…", "Wählen…")) { chooseFolder() }.themedButton().disabled(model.running)
                     Button(t("Show in Finder", "Im Finder zeigen")) { reveal(model.chosen?.url ?? model.folder) }.themedButton()
                 }
+                HStack(spacing: 8) {
+                    Text(t("Schedule", "Zeitplan")).frame(width: 60, alignment: .leading)
+                    Picker("", selection: $model.schedule) {
+                        Text(t("Off", "Aus")).tag(BackupSchedule.off)
+                        Text(t("Daily", "Täglich")).tag(BackupSchedule.daily)
+                        Text(t("Weekly", "Wöchentlich")).tag(BackupSchedule.weekly)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).frame(width: 260)
+                    .help(t("Backs up by itself when the time has come, while amifleet is open and the Amiga is on. A run in which nothing changed keeps no new state.",
+                            "Sichert von selbst, sobald es Zeit ist, solange amifleet offen und der Amiga an ist. Ein Lauf ohne Änderungen legt keinen neuen Stand an."))
+                    if model.schedule != .off {
+                        Text(t("while amifleet is open", "solange amifleet offen ist")).foregroundColor(theme.secondaryText)
+                    }
+                    Spacer()
+                }
                 if !model.status.isEmpty {
                     Text(model.status).foregroundColor(model.failed ? theme.error : theme.secondaryText)
                         .lineLimit(2).truncationMode(.middle)
@@ -203,6 +351,29 @@ struct BackupView: View {
         .frame(minWidth: 640, minHeight: 380)
         .background(theme.background)
         .navigationTitle(t("\(machine.name) — backup", "\(machine.name) — Sicherung"))
+        .onReceive(NotificationCenter.default.publisher(for: BackupModel.done)) { note in
+            if note.object as? UUID == machine.id { model.scheduled(note.userInfo?["note"] as? String ?? "") }
+        }
+        .onChange(of: model.plan?.state.url) { _ in
+            if let found = model.plan { model.plan = nil; askRestoreAll(found.plan, found.state) }
+        }
+    }
+
+    private func askRestoreAll(_ plan: RestorePlan, _ state: BackupState) {
+        let alert = NSAlert()
+        let when = state.manifest.taken.formatted(date: .numeric, time: .shortened)
+        alert.messageText = t("Put \(plan.send.count) files back on \(machine.name)?", "\(plan.send.count) Dateien auf \(machine.name) zurückspielen?")
+        let changed = plan.send.count - plan.missing
+        alert.informativeText = t(
+            "Backup of \(when), \(size(plan.bytes)). \(changed) files on the Amiga differ and are replaced, \(plan.missing) are missing and come back, \(plan.same) are the same and stay. "
+            + (plan.extra.isEmpty ? "" : "\(plan.extra.count) files on the Amiga are not in this backup; they are left alone. ")
+            + "Nothing is deleted on the Amiga.",
+            "Sicherung vom \(when), \(size(plan.bytes)). \(changed) Dateien auf dem Amiga weichen ab und werden ersetzt, \(plan.missing) fehlen und kommen zurück, \(plan.same) sind gleich und bleiben. "
+            + (plan.extra.isEmpty ? "" : "\(plan.extra.count) Dateien auf dem Amiga sind nicht in dieser Sicherung; sie bleiben unberührt. ")
+            + "Auf dem Amiga wird nichts gelöscht.")
+        alert.addButton(withTitle: t("Cancel", "Abbrechen"))
+        alert.addButton(withTitle: t("Restore \(plan.send.count) Files", "\(plan.send.count) Dateien wiederherstellen")).hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn { model.restoreAll(plan, from: state) }
     }
 
     private func stateRow(_ state: BackupState) -> some View {
@@ -230,6 +401,15 @@ struct BackupView: View {
     @ViewBuilder private func details(_ state: BackupState) -> some View {
         let older = model.before(state)
         let diff = BackupDiff(from: older?.manifest, to: state.manifest)
+        HStack {
+            Text(t("\(state.manifest.files.count) files from \(state.manifest.roots.joined(separator: ", "))",
+                   "\(state.manifest.files.count) Dateien aus \(state.manifest.roots.joined(separator: ", "))")).bold()
+            Spacer()
+            Button(t("Restore All…", "Alles wiederherstellen…")) { model.planRestore(of: state) }
+                .themedButton().disabled(!online || model.running)
+                .help(t("Compares this backup with the Amiga and, after asking, puts back what is missing or different there. Nothing is deleted.",
+                        "Vergleicht diese Sicherung mit dem Amiga und spielt nach Rückfrage zurück, was dort fehlt oder abweicht. Gelöscht wird nichts."))
+        }
         Text(older == nil
              ? t("The first backup: everything is new.", "Die erste Sicherung: alles ist neu.")
              : diff.isEmpty ? t("Nothing changed since the backup before.", "Seit der Sicherung davor hat sich nichts geändert.")

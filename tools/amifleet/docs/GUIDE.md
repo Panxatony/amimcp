@@ -105,6 +105,12 @@ Every tile has buttons for **Screen** (the live view), **Files**, **Shell** and
 **VNC** and **ARexx**. **Refresh**
 in the toolbar re-polls everything now.
 
+Click a tile to select it; the arrow keys move the selection and Return opens the
+screen. The **Amiga** menu in the menu bar has everything the tile's buttons and its
+right-click menu have, for the selected machine (with a single machine there is nothing
+to select): ⌘1 to ⌘4 open Screen, Files, Shell and Tasks, ⌘I the report, ⌘B the backup,
+⌘E edits the machine.
+
 From the keyboard: **⌘N** adds a machine, **⌘R** refreshes the board, the report, the
 task list, the packages and the boot sequence, **⌘F** jumps to the filter in Tasks and
 Packages, **⌘S** saves in the editor and the ARexx window. In the dialogs Return
@@ -265,9 +271,16 @@ open, copy or delete a state in the Finder like any folder.
 Pick a state on the left to see what changed against the one before: **Changed**,
 **New**, **Gone**, and what could not be read, say a file a program had open.
 **Restore…** puts a single file back on the Amiga after asking, with its protection
-bits; a deleted file is taken from the state before. The file's date becomes the
-moment of restoring, and file comments are not backed up, because the agent does not
-report them. amifleet never deletes a backup by itself: right-click a state for
+bits and its date; a deleted file is taken from the state before. **Restore All…**
+compares the whole state with the Amiga first and tells you how many files are missing
+there, how many differ and how many are the same; after you agree it puts back the
+missing and the differing ones and makes drawers that are gone. It never deletes
+anything on the Amiga: a file that is there but not in the backup stays. File comments
+are not backed up, because the agent does not report them.
+
+**Schedule** backs an Amiga up by itself, daily or weekly, as soon as the time has
+come, while amifleet is open and the Amiga is on; it does not wake either. A scheduled
+run in which nothing changed keeps no new state. amifleet never deletes a backup by itself: right-click a state for
 **Move to Trash…**.
 
 While a backup runs, a live view of the same Amiga gets its turn between the files.

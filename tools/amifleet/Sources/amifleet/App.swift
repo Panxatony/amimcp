@@ -18,7 +18,7 @@ struct AmifleetApp: App {
                 .themedWindow()
         }
         .defaultSize(width: 720, height: 420)
-        .commands { ThemeCommands(); TextEditingCommands(); FleetCommands() }
+        .commands { ThemeCommands(); TextEditingCommands(); FleetCommands(fleet: fleet) }
 
         Settings { SettingsView().themedWindow() }
 
@@ -128,6 +128,7 @@ struct AmifleetApp: App {
 /// What the menu bar offers besides the windows' own buttons.
 struct FleetCommands: Commands {
     @Environment(\.language) private var t
+    @ObservedObject var fleet: Fleet
     @Environment(\.openWindow) private var openWindow
     static let guide = URL(string: "https://github.com/Panxatony/amimcp/blob/master/tools/amifleet/docs/GUIDE.md")!
 
@@ -143,8 +144,60 @@ struct FleetCommands: Commands {
             }
             .keyboardShortcut("n")
         }
+        // Everything the tile's context menu has, for the selected machine: a
+        // context menu must not be the only way to a function.
+        CommandMenu("Amiga") {
+            let m = fleet.chosen
+            let st = m.flatMap { fleet.status[$0.id] }
+            let online = st?.online == true
+            Text(m?.name ?? Language.t("No machine selected", "Kein Rechner ausgewählt"))
+            Divider()
+            Group {
+                Button(Language.t("Open Screen", "Bildschirm öffnen")) { open("screen", m) }.keyboardShortcut("1").disabled(!online)
+                Button(Language.t("Files", "Dateien")) { open("files", m) }.keyboardShortcut("2").disabled(!online)
+                Button("Shell") { open("shell", m) }.keyboardShortcut("3").disabled(!online)
+                Button("Tasks") { open("tasks", m) }.keyboardShortcut("4").disabled(!online)
+            }
+            Divider()
+            Group {
+                Button(Language.t("Report", "Bericht")) { open("detail", m) }.keyboardShortcut("i")
+                Button(Language.t("Boot sequence", "Boot-Ablauf")) { open("boot", m) }
+                Button(Language.t("Last crash", "Letzter Absturz")) { open("crash", m) }
+                Button(Language.t("Backup", "Sicherung")) { open("backup", m) }.keyboardShortcut("b")
+                Button(Language.t("Packages", "Pakete")) { open("packages", m) }
+                Button("VNC") { open("vnc", m) }
+                Button("ARexx") { open("arexx", m) }
+            }
+            .disabled(m == nil)
+            Divider()
+            Group {
+                Button(Language.t("Edit…", "Bearbeiten…")) { ask(.edit, m) }.keyboardShortcut("e")
+                Button(Language.t("Restart Amiga…", "Amiga neu starten…")) { ask(.restart, m) }
+                    .disabled(!(online && st?.supports(.reboot) == true))
+                Button(Language.t("Forget certificate…", "Zertifikat vergessen…")) { ask(.forget, m) }
+                    .disabled(m?.client.hasPinnedCertificate != true)
+                Divider()
+                Button(Language.t("Remove…", "Entfernen…")) { ask(.remove, m) }
+            }
+            .disabled(m == nil)
+        }
         CommandGroup(replacing: .help) {
             Button(Language.t("amifleet Guide", "Anleitung zu amifleet")) { NSWorkspace.shared.open(Self.guide) }
+        }
+    }
+}
+
+extension FleetCommands {
+    private func open(_ id: String, _ machine: Machine?) {
+        if let machine { openWindow(id: id, value: machine.id) }
+    }
+
+    /// The board asks, so it has to be there first.
+    private func ask(_ kind: MachineAsk.Kind, _ machine: Machine?) {
+        guard let machine else { return }
+        openWindow(id: "fleet")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            fleet.asked = MachineAsk(kind: kind, machine: machine.id)
         }
     }
 }

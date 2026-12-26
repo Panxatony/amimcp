@@ -55,11 +55,37 @@ struct MachineStatus {
     var volumes: [String] { (info["volumes"] ?? "").components(separatedBy: ",") }
 }
 
+/// A question the board puts before it acts on a machine.
+struct MachineAsk: Equatable {
+    enum Kind { case edit, restart, forget, remove }
+    let kind: Kind
+    let machine: UUID
+}
+
 @MainActor
 final class Fleet: ObservableObject {
     @Published var machines: [Machine] = []
     @Published var status: [UUID: MachineStatus] = [:]
     @Published var scanning = false
+    /// The tile the Amiga menu and the keyboard act on.
+    @Published var selected: UUID?
+    /// What the menu bar asks the board to do with a machine.
+    @Published var asked: MachineAsk?
+    /// The view that takes the board's keys.
+    weak var keys: NSView?
+
+    /// The selected machine; with only one there is no need to select it.
+    var chosen: Machine? {
+        machines.first { $0.id == selected } ?? (machines.count == 1 ? machines.first : nil)
+    }
+
+    /// Select the tile before or after the selected one.
+    func step(_ by: Int) {
+        guard !machines.isEmpty else { return }
+        let at = machines.firstIndex { $0.id == selected }
+        let next = at.map { min(max($0 + by, 0), machines.count - 1) } ?? (by > 0 ? 0 : machines.count - 1)
+        selected = machines[next].id
+    }
     /// Why tokens could not be read from or saved to the keychain, if so.
     @Published var storageProblem: String?
 
@@ -71,6 +97,7 @@ final class Fleet: ObservableObject {
     }
 
     private var pollTask: Task<Void, Never>?
+    private var scheduleTask: Task<Void, Never>?
     private var memory: [UUID: AmigaMemory] = [:]
     private var loads: [UUID: LoadHistory] = [:]
     private var memoryTries: [UUID: Int] = [:]
@@ -126,9 +153,26 @@ final class Fleet: ObservableObject {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
         }
+        scheduleTask?.cancel()
+        scheduleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)      // let the board find out who is on
+            while !Task.isCancelled {
+                await self?.runSchedules()
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
     }
 
     func refreshNow() { Task { await pollAll() } }
+
+    /// Once a minute: back up what is due, one Amiga after the other.
+    private func runSchedules() async {
+        for m in machines where status[m.id]?.online == true {
+            let schedule = BackupModel.schedule(of: m)
+            guard schedule != .off, schedule.isDue(last: BackupModel.lastRun(of: m)) else { continue }
+            await BackupModel.runScheduled(m)
+        }
+    }
 
     private func pollAll() async {
         await withTaskGroup(of: (UUID, MachineStatus).self) { group in

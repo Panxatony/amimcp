@@ -51,6 +51,12 @@ struct FleetView: View {
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(fleet.machines) { m in
                             MachineTile(machine: m, status: fleet.status[m.id] ?? MachineStatus())
+                                .overlay(Rectangle().stroke(theme.accent, lineWidth: fleet.selected == m.id ? 3 : 0))
+                                .accessibilityAddTraits(fleet.selected == m.id ? .isSelected : [])
+                                .simultaneousGesture(TapGesture().onEnded {
+                                    fleet.selected = m.id
+                                    fleet.keys?.window?.makeFirstResponder(fleet.keys)
+                                })
                                 .contextMenu {
                                     Button(t("Open Screen", "Bildschirm öffnen")) { openWindow(id: "screen", value: m.id) }
                                     Button(t("Files", "Dateien")) { openWindow(id: "files", value: m.id) }
@@ -85,6 +91,17 @@ struct FleetView: View {
         .navigationTitle(t("amifleet — Amiga fleet", "amifleet — Amiga-Flotte"))
         .sheet(isPresented: $addingNew) { MachineSheet(existing: nil) }
         .onReceive(NotificationCenter.default.publisher(for: .addMachine)) { _ in addingNew = true }
+        .background(BoardKeys(fleet: fleet) { openWindow(id: "screen", value: $0.id) })
+        .onChange(of: fleet.asked) { ask in
+            guard let ask, let m = fleet.machine(ask.machine) else { return }
+            fleet.asked = nil
+            switch ask.kind {
+            case .edit: editing = m
+            case .restart: rebooting = m
+            case .forget: forgetting = m
+            case .remove: removing = m
+            }
+        }
         .sheet(item: $editing) { m in MachineSheet(existing: m) }
         .sheet(isPresented: $scanSheet) { ScanSheet() }
         .alert(t("Restart \(rebooting?.name ?? "")?", "\(rebooting?.name ?? "") neu starten?"),
@@ -130,6 +147,37 @@ struct FleetView: View {
 
     private var onlineCount: Int {
         fleet.machines.filter { fleet.status[$0.id]?.online == true }.count
+    }
+}
+
+/// The board's keys: arrows move the selection, Return opens the screen.
+private struct BoardKeys: NSViewRepresentable {
+    let fleet: Fleet
+    let open: (Machine) -> Void
+
+    func makeNSView(context: Context) -> Catcher {
+        let view = Catcher()
+        view.fleet = fleet; view.open = open
+        fleet.keys = view
+        return view
+    }
+    func updateNSView(_ view: Catcher, context: Context) { view.open = open }
+
+    final class Catcher: NSView {
+        weak var fleet: Fleet?
+        var open: (Machine) -> Void = { _ in }
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) {
+            guard let fleet, !event.modifierFlags.contains(.command) else { return super.keyDown(with: event) }
+            switch event.keyCode {
+            case 123, 126: fleet.step(-1)                       // left, up
+            case 124, 125: fleet.step(1)                        // right, down
+            case 36, 76:                                        // Return, Enter
+                if let m = fleet.chosen, fleet.status[m.id]?.online == true { open(m) }
+            case 53: fleet.selected = nil                       // Esc
+            default: super.keyDown(with: event)
+            }
+        }
     }
 }
 
