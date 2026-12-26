@@ -152,7 +152,7 @@ drawer, and **New Drawer…** makes one. As with deleting, a name with a charact
 AmigaDOS reads as a pattern is refused, and a name longer than 30 characters is
 queried where the file system would cut it off.
 
-To delete a file, right-click it and choose **Delete…**; a drawer can be deleted
+To delete a file, click the trash button in its row or right-click it and choose **Delete…**; a drawer can be deleted
 the same way once it is empty. amifleet asks first, and there is no trashcan in
 between. A name with characters AmigaDOS reads as a pattern (`#`, `?`, `*`, `'`
 and the like) is refused, so that never more than the one file goes; delete such a

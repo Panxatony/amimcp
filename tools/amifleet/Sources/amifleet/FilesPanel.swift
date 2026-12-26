@@ -540,7 +540,8 @@ struct FilesPanel: View {
                                 onFollow: { follow(FilesModel.join(model.base, e.name)) },
                                 onRename: { model.rename(e) },
                                 onNewDrawer: { model.newDrawer() },
-                                onDelete: { model.delete(model.targets(e)) })
+                                onDelete: { model.delete(model.targets(e)) },
+                                onDeleteOne: { model.delete(e) })
                     }
                 }
             }
@@ -593,7 +594,13 @@ struct FilesPanel: View {
             Spacer(minLength: 0)
             head(t("Size", "Größe"), .size).frame(width: 60, alignment: .trailing)
             head(t("Date", "Datum"), .date).frame(width: 130, alignment: .leading)
-            Text("").frame(width: 58)
+            // The room the three buttons of a row take.
+            Group {
+                Button("✎") {}.themedButton()
+                Button("⤓") {}.themedButton()
+                Button {} label: { Image(systemName: "trash") }.themedButton()
+            }
+            .hidden().accessibilityHidden(true)
         }
         .padding(.horizontal, 4)
     }
@@ -649,6 +656,8 @@ private struct FileRow: View {
     let onRename: () -> Void
     let onNewDrawer: () -> Void
     let onDelete: () -> Void
+    /// The button in the row deletes this row, whatever else is selected.
+    let onDeleteOne: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -664,16 +673,23 @@ private struct FileRow: View {
                 Text(entry.date).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.6))
                     .lineLimit(1).frame(width: 130, alignment: .leading)
             }
-            if !entry.isDir {
+            if !volume, !entry.isDir || wide {
+                // A drawer keeps the room of the two buttons it has no use for,
+                // so the columns stay in line.
                 Button("✎") { onEdit() }.themedButton()
                     .disabled(!editable)
                     .help(t("Edit as text", "Als Text bearbeiten"))
                     .accessibilityLabel(t("Edit as text", "Als Text bearbeiten"))
+                    .opacity(entry.isDir ? 0 : 1).disabled(entry.isDir).accessibilityHidden(entry.isDir)
                 Button("⤓") { onSave() }.themedButton()
                     .help(t("Save to the Mac", "Auf dem Mac sichern"))
                     .accessibilityLabel(t("Save to the Mac", "Auf dem Mac sichern"))
-            } else if wide, !volume {
-                Text("").frame(width: 58)
+                    .opacity(entry.isDir ? 0 : 1).disabled(entry.isDir).accessibilityHidden(entry.isDir)
+                if wide {
+                    Button { onDeleteOne() } label: { Image(systemName: "trash") }.themedButton()
+                        .help(entry.isDir ? t("Delete the empty drawer…", "Leeren Ordner löschen…") : t("Delete…", "Löschen…"))
+                        .accessibilityLabel(t("Delete", "Löschen"))
+                }
             }
         }
         .padding(.horizontal, 4).padding(.vertical, 2)
