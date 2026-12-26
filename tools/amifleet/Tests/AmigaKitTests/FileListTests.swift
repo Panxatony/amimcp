@@ -122,3 +122,50 @@ final class ConsoleTextTests: XCTestCase {
         XCTAssertEqual(AmigaText.console(""), "")
     }
 }
+
+final class ClipboardTests: XCTestCase {
+    private var port: UInt16 = 0
+    private var agent: TestAgent!
+    private var client: AmigaClient { AmigaClient(host: "127.0.0.1", port: port) }
+    override func tearDown() { if agent != nil { agent.stop(); client.forgetCertificate(); agent = nil } }
+
+    func testMacTextBecomesWhatTheAmigaCanShow() throws {
+        XCTAssertEqual(try ClipText.forAmiga("Größe\r\nzwei\rdrei"), Data([0x47, 0x72, 0xF6, 0xDF, 0x65, 10]) + Data("zwei\ndrei".utf8))
+        XCTAssertEqual(try ClipText.forAmiga("„so“ – ‚so‘ … a\u{00A0}b\0"), Data("\"so\" - 'so' ... a b".utf8))
+        XCTAssertEqual(try ClipText.forAmiga("u\u{308}"), Data([0xFC]))                  // a decomposed ü
+        XCTAssertThrowsError(try ClipText.forAmiga(""))
+        XCTAssertThrowsError(try ClipText.forAmiga("\0"))
+        XCTAssertThrowsError(try ClipText.forAmiga("日本"))
+        XCTAssertNoThrow(try ClipText.forAmiga(String(repeating: "x", count: ClipText.limit)))
+        XCTAssertThrowsError(try ClipText.forAmiga(String(repeating: "x", count: ClipText.limit + 1)))
+    }
+
+    func testRightAmigaIsAKeyWithItsQualifier() {
+        let paste = InputEvent.rightAmiga("v")
+        XCTAssertEqual(paste, [.chord(0x34, true, 0x0080), .chord(0x34, false, 0x0080)])
+        XCTAssertEqual(paste.map(\.bytes), [[3, 0x34, 1, 0, 0x80], [3, 0x34, 0, 0, 0x80]])
+        XCTAssertEqual(InputEvent.rightAmiga("c").first, .chord(0x33, true, 0x0080))
+        XCTAssertEqual(InputEvent.rightAmiga("q"), [])
+    }
+
+    func testAmigaTextLosesItsControlCodes() {
+        XCTAssertEqual(ClipText.fromAmiga(Data([0x47, 0x72, 0xF6, 0xDF, 0x65, 10, 9, 0x9B, 0x31, 0x6D, 7, 13, 0x78])), "Größe\n\t1mx")
+        XCTAssertEqual(ClipText.fromAmiga(Data()), "")
+    }
+
+    func testThereAndBackOnTheAgent() async throws {
+        port = UInt16.random(in: 20000...48000)
+        agent = try TestAgent("serial_agent.py", port: port, mode: "new")
+        let empty = try await client.clipboardText()
+        XCTAssertEqual(empty, "")
+        try await client.setClipboard("Größe 12\r\nzweite Zeile")
+        let back = try await client.clipboardText()
+        XCTAssertEqual(back, "Größe 12\nzweite Zeile")
+        do { try await client.setClipboard("日本"); XCTFail("sent what the Amiga cannot show") }
+        catch AmigaWireError.unencodable {}
+        let still = try await client.clipboardText()
+        XCTAssertEqual(still, "Größe 12\nzweite Zeile")
+        XCTAssertTrue(AgentVersion(banner: "amiagent 0.20.0")! >= .clipboard)
+        XCTAssertFalse(AgentVersion(banner: "amiagent 0.19.0")! >= .clipboard)
+    }
+}

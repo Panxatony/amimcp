@@ -9,6 +9,7 @@ public enum InputEvent: Equatable, Sendable {
     case home                           // into the top-left corner, by deltas
     case button(UInt8, Bool)            // 0 left, 1 right, 2 middle
     case key(UInt8, Bool)
+    case chord(UInt8, Bool, UInt16)     // a key with qualifiers, such as Right Amiga
     case wait(Int)                      // 1/50 s
 
     var bytes: [UInt8] {
@@ -17,6 +18,7 @@ public enum InputEvent: Equatable, Sendable {
         case .move(let x, let y): return [1] + u16(x) + u16(y)
         case .button(let b, let down): return [2, b, down ? 1 : 0]
         case .key(let code, let down): return [3, code, down ? 1 : 0, 0, 0]
+        case .chord(let code, let down, let qual): return [3, code, down ? 1 : 0, UInt8(qual >> 8), UInt8(qual & 0xFF)]
         case .rmove(let dx, let dy): return [6] + u16(dx) + u16(dy)
         case .home: return [7]
         case .wait(let ticks): return [9] + u16(ticks)

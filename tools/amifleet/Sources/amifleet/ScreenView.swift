@@ -215,6 +215,69 @@ final class ScreenSession: ObservableObject {
         input.type(text)
     }
 
+    // ---- clipboard: only when asked ----------------------------------------
+
+    @Published var clipNote = ""
+
+    private func note(_ text: String) {
+        clipNote = text
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if clipNote == text { clipNote = "" }
+        }
+    }
+
+    private func failed(_ title: String, _ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    /// ⌘V: the Mac's text onto the Amiga's clipboard, and pasted there.
+    func paste() { toAmiga(thenPaste: true) }
+    /// ⌘C: copied on the Amiga, and its text onto the Mac's clipboard.
+    func copy() { fromAmiga(copyFirst: true) }
+
+    func toAmiga(thenPaste: Bool) {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            note(Language.t("No text on the Mac", "Kein Text auf dem Mac"))
+            return
+        }
+        let client = client
+        Task {
+            do {
+                try await client.setClipboard(text)
+                if thenPaste, !viewOnly {
+                    lastTyped = Date()
+                    input.send(InputEvent.rightAmiga("v"))
+                }
+                note(Language.t("\(text.count) characters sent", "\(text.count) Zeichen gesendet"))
+            } catch {
+                failed(Language.t("The text did not go to the Amiga", "Der Text ging nicht zum Amiga"), error)
+            }
+        }
+    }
+
+    func fromAmiga(copyFirst: Bool) {
+        let client = client
+        Task {
+            do {
+                if copyFirst, !viewOnly {
+                    input.send(InputEvent.rightAmiga("c"))
+                    try? await Task.sleep(nanoseconds: 700_000_000)     // the program on the Amiga writes it
+                }
+                let text = try await client.clipboardText()
+                guard !text.isEmpty else { note(Language.t("No text on the Amiga", "Kein Text auf dem Amiga")); return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                note(Language.t("\(text.count) characters fetched", "\(text.count) Zeichen geholt"))
+            } catch {
+                failed(Language.t("The text did not come from the Amiga", "Der Text kam nicht vom Amiga"), error)
+            }
+        }
+    }
+
     func pressKey(named name: String) {
         guard !viewOnly, let code = amigaRawkeys[name] else { return }
         lastTyped = Date()
@@ -243,6 +306,7 @@ struct ScreenView: View {
                 Text(session.statusLine).font(theme.font(10)).titleText(secondary: true).lineLimit(1)
                 Spacer()
                 screenMenu
+                clipMenu
                 Button("VNC") { openWindow(id: "vnc", value: machine.id) }
                     .themedButton()
                     .help(t("Open the native VNC view (installs/starts AmiVNC as needed)", "Eigene VNC-Ansicht öffnen (installiert und startet AmiVNC bei Bedarf)"))
@@ -301,6 +365,26 @@ struct ScreenView: View {
         .onDisappear { session.stop() }
         // Which may not come when the window closes, leaving a button held down.
         .background(WindowCloseObserver { session.stop() })
+    }
+
+    /// Text between the two clipboards, only when asked.
+    private var clipMenu: some View {
+        let can = fleet.status[machine.id]?.supports(.clipboard) ?? false
+        return Menu {
+            Button(t("Paste on the Amiga  ⌘V", "Auf dem Amiga einfügen  ⌘V")) { session.paste() }
+            Button(t("Copy on the Amiga  ⌘C", "Auf dem Amiga kopieren  ⌘C")) { session.copy() }
+            Divider()
+            Button(t("Mac → Amiga, without pasting", "Mac → Amiga, ohne Einfügen")) { session.toAmiga(thenPaste: false) }
+            Button(t("Amiga → Mac, without copying", "Amiga → Mac, ohne Kopieren")) { session.fromAmiga(copyFirst: false) }
+        } label: {
+            Text(session.clipNote.isEmpty ? t("Clipboard", "Zwischenablage") : session.clipNote).font(theme.font(11))
+        }
+        .frame(maxWidth: 170)
+        .disabled(!can)
+        .help(can
+              ? t("⌘V in this window puts the Mac's clipboard text on the Amiga's and pastes it there with Right Amiga-V. ⌘C copies on the Amiga with Right Amiga-C and fetches the text.",
+                  "⌘V in diesem Fenster legt den Text aus der Zwischenablage des Macs in die des Amigas und fügt ihn dort mit Rechte Amiga-V ein. ⌘C kopiert auf dem Amiga mit Rechte Amiga-C und holt den Text.")
+              : t("Needs amiagent 0.20 or later on the Amiga", "Braucht amiagent 0.20 oder neuer auf dem Amiga"))
     }
 
     private var screenMenu: some View {
@@ -448,11 +532,20 @@ struct RemoteInputView: NSViewRepresentable {
                 session.pressKey(named: name)
                 return
             }
-            if let chars = event.characters, !chars.isEmpty,
-               !event.modifierFlags.contains(.command) {
-                session.type(chars)
+            if event.modifierFlags.contains(.command) {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "v": session.paste()
+                case "c": session.copy()
+                default: break
+                }
+                return
             }
+            if let chars = event.characters, !chars.isEmpty { session.type(chars) }
         }
+
+        // The Edit menu's Paste and Copy, when the menu takes the key first.
+        @objc func paste(_ sender: Any?) { session?.paste() }
+        @objc func copy(_ sender: Any?) { session?.copy() }
         override func keyUp(with event: NSEvent) {}     // handled as press+release pairs
 
         /// macOS virtual keycode → Amiga rawkey name (see amigaRawkeys).

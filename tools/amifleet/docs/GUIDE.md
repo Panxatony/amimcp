@@ -111,6 +111,15 @@ Packages, **⌘S** saves in the editor and the ARexx window. In the dialogs Retu
 confirms and Esc cancels. **Help ▸ amifleet Guide** opens this guide. The token field
 hides what you type; tick **Show** to check it.
 
+**Clipboard** in the Screen window carries text between the Mac's clipboard and the
+Amiga's (agent 0.20+). **⌘V** in the window puts what you copied on the Mac onto the
+Amiga's clipboard and pastes it there with Right Amiga-V; **⌘C** copies on the Amiga
+with Right Amiga-C and fetches the text to the Mac. The **Clipboard** menu has both,
+and each also without the key press on the Amiga. It happens only when you ask, so a
+password you copied on the Mac never reaches an Amiga by itself. Typographic quotes
+and dashes become plain ones; a character the Amiga has no sign for is reported and
+nothing is sent. Up to 8000 characters go in one piece.
+
 **VNC** starts AmiVNC on the Amiga with a password that amifleet makes up for that
 Amiga and keeps in the keychain. AmiVNC goes on running after you close the window.
 Files dropped on the VNC picture go to the drawer under the pointer, and amifleet

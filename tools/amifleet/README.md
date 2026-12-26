@@ -43,6 +43,7 @@ In English and German.
   and a name too long for the older file systems is caught before it is cut off. The list selects,
   sorts and takes the keyboard like one in the Finder; rename, new drawer, and several files at once.
   A large upload takes the place of the old file only once it has arrived whole.
+- **Clipboard**: copy text between the Mac's clipboard and the Amiga's, only when you ask (agent 0.20).
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.
 - **Boot sequence** — the startup files as a tree, in the order they run.

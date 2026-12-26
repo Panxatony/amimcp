@@ -13,6 +13,7 @@ import os, shlex, socket, struct, sys, threading, time, zlib
 port, mode, root = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 files = {}                  # T: captures; None while the command holds them open
 job = None
+CLIP = [b""]
 seq = 0
 damage = 1                  # how many pieces of "damaged" get a wrong checksum
 prot = {"script": "-s--rwed"}
@@ -271,6 +272,15 @@ def handle(code, body):
             job["stop"].set()
         return b"sent Ctrl-C"
     if mode == "new":
+        if code == 0x20:
+            return CLIP[0]
+        if code == 0x21:
+            if not body or 0 in body:
+                raise Err("CLIPPUT needs text")
+            if len(body) > 8192:
+                raise Err("payload larger than the 8 KiB command limit")
+            CLIP[0] = bytes(body)
+            return b""
         if code == 0x1E:
             return b"uptime=93784\nload=37\n"
         if code == 0x1F:
