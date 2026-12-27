@@ -87,7 +87,7 @@ typedef long ssize_t;
  * "Version: ?" — which is what an icon-started agent looked like until now.
  * `used` keeps -Os from discarding a string nothing references. */
 static const char __attribute__((used)) verstag[] =
-    "$VER: amiagent " AMIAGENT_VERSION " (26.12.2026)";
+    "$VER: amiagent " AMIAGENT_VERSION " (27.12.2026)";
 
 #ifdef AMIAGENT_SSL
 #include <proto/amisslmaster.h>
@@ -4657,6 +4657,26 @@ static int rexxhost_open(void)
     return 1;
 }
 
+/* An agent that started while another one owned AMIAGENT has no port. That
+ * other agent may have ended since - an old one stopped after the new one
+ * was started - so look again now and then: otherwise this one stays without
+ * a port until it is started anew, and everything that addresses AMIAGENT
+ * finds nobody. */
+#define REXXHOST_RETRY 30
+static void rexxhost_tick(void)
+{
+    static ULONG last;
+    ULONG now;
+
+    if (g_rexxhost) return;
+    now = now_secs();
+    if (last && now - last < REXXHOST_RETRY) return;
+    last = now;
+    if (rexxhost_open())
+        note("amiagent %s: local ARexx port \"AMIAGENT\" ready now, the agent "
+             "that owned it has ended\n", AMIAGENT_VERSION);
+}
+
 static void rexxhost_close(void)
 {
     struct RexxMsg *rm;
@@ -5807,6 +5827,7 @@ static __attribute__((noinline)) int agent_main(void)
         if (n <= 0) {
             board_poll_job();
             lease_tick();
+            rexxhost_tick();
             /* A signal ends the wait too, without a word about the ports. */
             if (n == 0 && !(sigs & (portsig | cxsig)))
                 for (i = 0; i < 2; i++) port_tick(&ports[i]);
