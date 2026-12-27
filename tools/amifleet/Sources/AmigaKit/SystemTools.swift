@@ -97,8 +97,8 @@ extension AmigaClient {
         if rc != 0 { throw AmigaWireError.refused(Language.t("ARexx error \(rc)", "ARexx-Fehler \(rc)")) }
         switch text {
         case "!port": throw AmigaWireError.refused(Language.t(
-            "The agent's ARexx port AMIAGENT is missing. It needs amiagent 0.12, and RexxMast running before the agent starts.",
-            "Der ARexx-Port AMIAGENT des Agenten fehlt. Nötig ist amiagent 0.12, und RexxMast muss vor dem Agenten laufen."))
+            "The agent's ARexx port AMIAGENT is missing. It needs amiagent 0.12, and RexxMast running before the agent starts. An agent that was started while another one was running has no port either: before 0.21.1 it has to be started again, from 0.21.1 it gets the port within half a minute after the other one has ended.",
+            "Der ARexx-Port AMIAGENT des Agenten fehlt. Nötig ist amiagent 0.12, und RexxMast muss vor dem Agenten laufen. Auch ein Agent, der gestartet wurde, während ein anderer lief, hat keinen Port: Vor 0.21.1 muss er neu gestartet werden, ab 0.21.1 bekommt er den Port binnen einer halben Minute, nachdem der andere beendet ist."))
         case "!gone": throw AmigaWireError.refused(Language.t("That task has ended.", "Diesen Task gibt es nicht mehr."))
         case _ where text.hasPrefix("!rc"): throw AmigaWireError.refused(Language.t("The agent refused the command.", "Der Agent hat den Befehl abgelehnt."))
         default: return text
