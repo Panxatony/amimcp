@@ -51,7 +51,8 @@ In English and German.
 - **Boot sequence** — the startup files as a tree, in the order they run.
 - **Backup** — drawers such as `S:`, `DEVS:` and `ENVARC:` copied to the Mac, one dated state per run;
   only what changed is fetched again, and each state shows what is new, changed or gone. Single
-  files or a whole state can be put back, and a schedule backs up daily or weekly while amifleet is open.
+  files or a whole state can be put back, a schedule backs up daily or weekly while amifleet is open,
+  and a limit keeps only the newest states.
 - **Last crash** — the alert the Amiga kept over its reset, in words, and how memory and
   tasks stood in the minutes before, if the agent was told to write that down (agent 0.19).
 - **Packages** — what amipkg has installed, with files and available updates.

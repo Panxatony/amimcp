@@ -17,6 +17,10 @@ final class BackupModel: ObservableObject {
     @Published var schedule: BackupSchedule {
         didSet { UserDefaults.standard.set(schedule.rawValue, forKey: Self.scheduleKey(machine)) }
     }
+    /// How many states of this Amiga are kept; 0 keeps them all.
+    @Published var keep: Int {
+        didSet { UserDefaults.standard.set(keep, forKey: Self.keepKey(machine)) }
+    }
     /// What "Restore all" found, waiting for the user's yes.
     @Published var plan: (state: BackupState, plan: RestorePlan)?
 
@@ -27,6 +31,14 @@ final class BackupModel: ObservableObject {
     static func scheduleKey(_ m: Machine) -> String { "amifleet.backup.schedule.\(m.id.uuidString)" }
     static func ranKey(_ m: Machine) -> String { "amifleet.backup.ran.\(m.id.uuidString)" }
     static func rootsKey(_ m: Machine) -> String { "amifleet.backup.roots.\(m.id.uuidString)" }
+    static func keepKey(_ m: Machine) -> String { "amifleet.backup.keep.\(m.id.uuidString)" }
+    static let keepChoices = [0, 5, 10, 20, 50]
+    static func keep(of m: Machine) -> Int { max(0, UserDefaults.standard.integer(forKey: keepKey(m))) }
+    /// ", 2 older ones moved to the Trash", or nothing.
+    static func pruned(_ n: Int) -> String {
+        n == 0 ? "" : Language.t(n == 1 ? ", the oldest one moved to the Trash" : ", the \(n) oldest moved to the Trash",
+                                 n == 1 ? ", der älteste Stand kam in den Papierkorb" : ", die \(n) ältesten Stände kamen in den Papierkorb")
+    }
     static func schedule(of m: Machine) -> BackupSchedule {
         UserDefaults.standard.string(forKey: scheduleKey(m)).flatMap(BackupSchedule.init) ?? .off
     }
@@ -65,8 +77,9 @@ final class BackupModel: ObservableObject {
                 try? FileManager.default.removeItem(at: state.url)
                 note = Language.t("Checked by schedule: nothing changed.", "Nach Zeitplan geprüft: nichts geändert.")
             } else {
-                note = Language.t("Backed up by schedule: \(state.manifest.files.count) files.",
-                                  "Nach Zeitplan gesichert: \(state.manifest.files.count) Dateien.")
+                let gone = BackupStore.prune(in: dir, keep: keep(of: m))
+                note = Language.t("Backed up by schedule: \(state.manifest.files.count) files",
+                                  "Nach Zeitplan gesichert: \(state.manifest.files.count) Dateien") + pruned(gone) + "."
             }
         } catch {
             // Tried: the next attempt is a while off, not at every look.
@@ -90,6 +103,7 @@ final class BackupModel: ObservableObject {
         roots = Self.roots(of: machine)
         base = Self.base
         schedule = Self.schedule(of: machine)
+        keep = Self.keep(of: machine)
         reload()
     }
 
@@ -144,6 +158,7 @@ final class BackupModel: ObservableObject {
         status = Language.t("reading the drawers…", "lese die Ordner…")
         let (client, name, folder, previous) = (machine.client, machine.name, folder, states.first)
         let ranKey = Self.ranKey(machine)
+        let keep = keep
         job = Task {
             defer { end(); job = nil }
             do {
@@ -157,12 +172,14 @@ final class BackupModel: ObservableObject {
                     }
                 }
                 UserDefaults.standard.set(Date(), forKey: ranKey)
+                let gone = BackupStore.prune(in: folder, keep: keep)
                 reload()
                 selected = state.url
                 let (n, bad) = (state.manifest.files.count, state.manifest.failed.count)
                 failed = bad > 0
                 status = Language.t("\(n) files backed up", "\(n) Dateien gesichert")
                     + (bad > 0 ? Language.t(", \(bad) could not be read", ", \(bad) nicht lesbar") : "")
+                    + Self.pruned(gone)
             } catch is CancellationError {
                 status = Language.t("Cancelled, nothing was kept.", "Abgebrochen, nichts wurde behalten.")
             } catch {
@@ -310,6 +327,25 @@ struct BackupView: View {
                             "Sichert von selbst, sobald es Zeit ist, solange amifleet offen und der Amiga an ist. Ein Lauf ohne Änderungen legt keinen neuen Stand an."))
                     if model.schedule != .off {
                         Text(t("while amifleet is open", "solange amifleet offen ist")).foregroundColor(theme.secondaryText)
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Text(t("Keep", "Behalten")).frame(width: theme.wide(60), alignment: .leading)
+                    Picker("", selection: $model.keep) {
+                        ForEach(BackupModel.keepChoices, id: \.self) { n in
+                            Text(n == 0 ? t("All states", "Alle Stände") : t("The newest \(n)", "Die neuesten \(n)")).tag(n)
+                        }
+                    }
+                    .labelsHidden().frame(width: theme.wide(170)).disabled(model.running)
+                    .accessibilityLabel(t("States to keep", "Stände, die behalten werden"))
+                    .help(t("After each backup the states beyond this number go to the Trash, the oldest first. The states that stay are whole: each has every file of its own.",
+                            "Nach jeder Sicherung kommen die Stände über dieser Zahl in den Papierkorb, die ältesten zuerst. Die übrigen Stände bleiben vollständig: jeder hat jede seiner Dateien selbst."))
+                    if model.keep > 0, model.states.count > model.keep {
+                        let n = model.states.count - model.keep
+                        Text(t(n == 1 ? "the next backup moves the oldest one to the Trash" : "the next backup moves the \(n) oldest to the Trash",
+                               n == 1 ? "die nächste Sicherung legt den ältesten in den Papierkorb" : "die nächste Sicherung legt die \(n) ältesten in den Papierkorb"))
+                            .foregroundColor(theme.secondaryText).lineLimit(1)
                     }
                     Spacer()
                 }

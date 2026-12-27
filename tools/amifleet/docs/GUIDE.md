@@ -321,8 +321,15 @@ are not backed up, because the agent does not report them.
 
 **Schedule** backs an Amiga up by itself, daily or weekly, as soon as the time has
 come, while amifleet is open and the Amiga is on; it does not wake either. A scheduled
-run in which nothing changed keeps no new state. amifleet never deletes a backup by itself: right-click a state for
-**Move to Trash…**.
+run in which nothing changed keeps no new state.
+
+**Keep** sets how many states of this Amiga stay: all of them, which is how it starts,
+or the newest 5, 10, 20 or 50. After each backup that kept a new state, by hand or by
+schedule, the states beyond that number go to the Trash of the Mac, the oldest first,
+and the line below says how many went. Choosing a smaller number moves nothing yet: the
+window tells you how many the next backup will move. The states that stay are whole,
+because a linked file belongs to every state that has it. To remove a single state,
+right-click it for **Move to Trash…**.
 
 While a backup runs, a live view of the same Amiga gets its turn between the files.
 Renaming the Amiga in amifleet starts a new folder; move the old one if you want the

@@ -176,6 +176,39 @@ final class BackupTests: XCTestCase {
         }
     }
 
+    func testOnlyTheNewestStatesAreKeptAndStayWhole() async throws {
+        let disk = Disk()
+        disk.files = ["S:same": "never changes", "S:x": "v0"]
+        var last: BackupState?
+        for n in 0..<5 {
+            disk.files["S:x"] = "v\(n)"; disk.dates["S:x"] = "0\(n + 1)-Jan-99 00:00:00"
+            last = try await run(disk, roots: ["S:"], after: last, at: Date(timeIntervalSince1970: 1_000_000 + Double(n) * 100))
+        }
+        XCTAssertEqual(disk.fetched, ["S:x"])                       // S:same came once and was linked since
+
+        XCTAssertEqual(BackupStore.prune(in: dir, keep: 0), 0)       // 0 keeps them all
+        XCTAssertEqual(BackupStore.states(in: dir).count, 5)
+        XCTAssertEqual(BackupStore.surplus(in: dir, keep: 2).map { try? String(contentsOf: $0.file("S:x")!) }, ["v0", "v1", "v2"])
+
+        var removed: [String] = []
+        let gone = BackupStore.prune(in: dir, keep: 2) { removed.append($0.lastPathComponent); try FileManager.default.removeItem(at: $0) }
+        XCTAssertEqual(gone, 3)
+        XCTAssertEqual(removed, removed.sorted())                   // oldest first
+        let left = BackupStore.states(in: dir)
+        XCTAssertEqual(left.map { try? String(contentsOf: $0.file("S:x")!) }, ["v4", "v3"])
+        // The file that was fetched for the first state, now gone, is still in both.
+        for state in left {
+            XCTAssertEqual(try String(contentsOf: state.file("S:same")!), "never changes")
+            XCTAssertEqual(state.manifest.files.count, 2)
+        }
+        XCTAssertEqual(BackupStore.prune(in: dir, keep: 2), 0)       // nothing more to do
+
+        // One that will not go stops the run and is counted as kept.
+        struct No: Error {}
+        XCTAssertEqual(BackupStore.prune(in: dir, keep: 1) { _ in throw No() }, 0)
+        XCTAssertEqual(BackupStore.states(in: dir).count, 2)
+    }
+
     func testScheduleIsDue() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertFalse(BackupSchedule.off.isDue(last: nil, now: now))

@@ -360,6 +360,30 @@ extension AmigaClient {
     }
 }
 
+extension BackupStore {
+    /// The whole states in `dir` beyond the `keep` newest, oldest first. None
+    /// when `keep` is 0 or less: that keeps them all.
+    public static func surplus(in dir: URL, keep: Int) -> [BackupState] {
+        guard keep > 0 else { return [] }
+        return states(in: dir).dropFirst(keep).reversed()
+    }
+
+    /// Put the states beyond the `keep` newest in the Trash, oldest first, and
+    /// say how many went. A file a younger state shares with one of them is a
+    /// hard link and stays with the younger one. Stops at the first that will
+    /// not go; the next run tries again.
+    @discardableResult
+    public static func prune(in dir: URL, keep: Int,
+                             remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> Int {
+        var gone = 0
+        for state in surplus(in: dir, keep: keep) {
+            do { try remove(state.url) } catch { break }
+            gone += 1
+        }
+        return gone
+    }
+}
+
 /// How often an Amiga is backed up without being asked.
 public enum BackupSchedule: String, CaseIterable, Sendable {
     case off, daily, weekly
