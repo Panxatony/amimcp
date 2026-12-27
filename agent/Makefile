@@ -35,6 +35,10 @@ endif
 # The default build has no AmiSSL dependency. `-lamisslstubs` resolves the
 # OpenSSL functions passed as function pointers; init is done by hand (not
 # -lamisslauto) so the agent reuses its own bsdsocket base.
+# SSLTRACE=1 with SSL=1 logs each step of the TLS start to PROGDIR:amiagent-tls.log.
+ifdef SSLTRACE
+CFLAGS  += -DAMIAGENT_SSLTRACE
+endif
 ifdef SSL
 CFLAGS  += -DAMIAGENT_SSL -I$(AMISSL_SDK)/include
 SSLLIBS  = -L$(AMISSL_SDK)/lib/AmigaOS3 -lamisslstubs

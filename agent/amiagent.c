@@ -113,6 +113,7 @@ struct Library *AmiSSLMasterBase = NULL, *AmiSSLBase = NULL, *AmiSSLExtBase = NU
 static SSL_CTX *g_ssl_ctx = NULL;    /* server context with the cert, or NULL */
 static SSL     *g_ssl     = NULL;    /* the TLS connection being served, or NULL */
 static int      g_ssl_errno;         /* AmiSSL's errno sink */
+static int      g_ssl_badkey;        /* the key failed the library's own check */
 #endif
 /* Opened on demand: only truecolor screens need it, and plenty of Amigas do
  * not have it at all. */
@@ -4996,6 +4997,26 @@ static void serve(int sock, const char *client)
 /* Bring up AmiSSL and a server context holding the cert+key in `pem`. Returns 1
  * when TLS is ready; on any failure it leaves everything closed and the agent
  * simply runs plain-only (exactly the "only if AmiSSL is working" contract). */
+/* make SSLTRACE=1: write each step of the TLS start to a file and close it
+ * every time, so that the last line survives a machine that goes down. The
+ * number is the stack still free below the current frame. */
+#ifdef AMIAGENT_SSLTRACE
+static UBYTE *g_stack;
+static void ssl_trace(const char *what)
+{
+    char line[96];
+    BPTR f = Open((STRPTR)"PROGDIR:amiagent-tls.log", MODE_READWRITE);
+    if (!f) return;
+    Seek(f, 0, OFFSET_END);
+    snprintf(line, sizeof line, "%s stack=%ld\n", what, (long)((UBYTE *)line - g_stack));
+    Write(f, line, strlen(line));
+    Close(f);
+}
+#define T(s) ssl_trace(s)
+#else
+#define T(s) ((void)0)
+#endif
+
 static int file_exists(const char *path)
 {
     BPTR l = Lock((STRPTR)path, ACCESS_READ);
@@ -5028,22 +5049,33 @@ static void seed_rng(void)
  * Returns 1 if a usable cert exists afterwards. */
 static int ssl_ensure_cert(const char *pem)
 {
-    EVP_PKEY_CTX *pctx = NULL;
+    EVP_PKEY_CTX *pctx = NULL, *cctx = NULL;
     EVP_PKEY *pkey = NULL;
     X509 *x = NULL;
     X509_NAME *name;
     BIO *out = NULL;
     struct DateStamp ds;
-    int ok = 0;
+    int ok = 0, bad = 0;
 
-    if (file_exists(pem)) return 1;
+    if (file_exists(pem)) { T("cert: file is there"); return 1; }
 
+    T("cert: seed_rng");
     seed_rng();
+    T("cert: EVP_PKEY_CTX_new_id");
 
     if (!(pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL))) goto done;
+    T("cert: keygen_init");
     if (EVP_PKEY_keygen_init(pctx) <= 0) goto done;
+    T("cert: set curve");
     if (EVP_PKEY_CTX_set_ec_paramgen_curve_nid(pctx, NID_X9_62_prime256v1) <= 0) goto done;
+    T("cert: keygen");
     if (EVP_PKEY_keygen(pctx, &pkey) <= 0) goto done;
+    /* A machine that computes wrongly makes a key whose public half does not
+     * belong to the private one (seen with AmiSSL 5.27 on a 68020 core). Ask
+     * the library before anything is written. */
+    T("cert: check key");
+    if (!(cctx = EVP_PKEY_CTX_new(pkey, NULL)) || EVP_PKEY_check(cctx) <= 0) { bad = 1; goto done; }
+    T("cert: keygen done, X509");
 
     if (!(x = X509_new())) goto done;
     X509_set_version(x, 2);
@@ -5055,7 +5087,12 @@ static int ssl_ensure_cert(const char *pem)
     name = X509_get_subject_name(x);
     X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const unsigned char *)"amiagent", -1, -1, 0);
     X509_set_issuer_name(x, name);           /* self-signed: issuer == subject */
+    T("cert: sign");
     if (!X509_sign(x, pkey, EVP_sha256())) goto done;
+    /* The signature just made has to verify with the same key. */
+    T("cert: verify");
+    if (X509_verify(x, pkey) <= 0 || !X509_check_private_key(x, pkey)) { bad = 1; goto done; }
+    T("cert: write file");
 
     if (!(out = BIO_new_file(pem, "w"))) goto done;
     if (!PEM_write_bio_PrivateKey(out, pkey, NULL, NULL, 0, NULL, NULL)) goto done;
@@ -5063,7 +5100,10 @@ static int ssl_ensure_cert(const char *pem)
     ok = 1;
 
 done:
+    T(ok ? "cert: written" : "cert: FAILED");
+    if (bad) g_ssl_badkey = 1;
     if (out) BIO_free(out);
+    if (cctx) EVP_PKEY_CTX_free(cctx);
     if (x) X509_free(x);
     if (pkey) EVP_PKEY_free(pkey);
     if (pctx) EVP_PKEY_CTX_free(pctx);
@@ -5076,8 +5116,10 @@ static int ssl_init(const char *pem)
      * has already set pr_WindowPtr to -1, so that access fails at once rather
      * than putting up "insert volume AmiSSL", and we fall back to plain. */
 
+    T("init: OpenLibrary amisslmaster");
     if (!(AmiSSLMasterBase = OpenLibrary("amisslmaster.library", AMISSLMASTER_MIN_VERSION)))
         return 0;
+    T("init: OpenAmiSSLTags");
     /* OpenAmiSSLTags is the current one-call init: it opens the core AND the
      * extended library (X509/EVP/PEM live there), wires our socket base, and
      * returns 0 on success. UsesOpenSSLStructs = TRUE because we touch X509/EVP
@@ -5090,14 +5132,22 @@ static int ssl_init(const char *pem)
                        AmiSSL_ErrNoPtr,         (ULONG)&g_ssl_errno,
                        TAG_DONE) != 0 || !AmiSSLBase)
         return 0;
+    T("init: SSL_CTX_new");
     if (!(g_ssl_ctx = SSL_CTX_new(TLS_server_method())))
         return 0;
+    T("init: ensure cert");
     if (!ssl_ensure_cert(pem))            /* self-sign one on first run */
         return 0;
+    T("init: use certificate file");
     if (SSL_CTX_use_certificate_file(g_ssl_ctx, pem, SSL_FILETYPE_PEM) <= 0)
         return 0;
+    T("init: use private key file");
     if (SSL_CTX_use_PrivateKey_file(g_ssl_ctx, pem, SSL_FILETYPE_PEM) <= 0)
         return 0;
+    /* Also for a file from an earlier run or from elsewhere. */
+    T("init: check private key");
+    if (SSL_CTX_check_private_key(g_ssl_ctx) <= 0) { g_ssl_badkey = 1; return 0; }
+    T("init: ready");
     return 1;
 }
 
@@ -5710,7 +5760,11 @@ static __attribute__((noinline)) int agent_main(void)
             ssl_cleanup();
         }
     } else {
-        note("amiagent: TLS off (no AmiSSL or no PROGDIR:amiagent.pem); plain only\n");
+        if (g_ssl_badkey)
+            note("amiagent: TLS off: the key in PROGDIR:amiagent.pem, or the one AmiSSL\n"
+                 "just made, does not pass AmiSSL's own check; plain only\n");
+        else
+            note("amiagent: TLS off (no AmiSSL or no PROGDIR:amiagent.pem); plain only\n");
         ssl_cleanup();
     }
 #endif
@@ -5834,7 +5888,9 @@ out:
 #define AGENT_STACK 32768UL
 #endif
 static struct StackSwapStruct g_stackswap;
+#ifndef AMIAGENT_SSLTRACE
 static UBYTE *g_stack;
+#endif
 static int g_exitcode;
 
 int main(void)
