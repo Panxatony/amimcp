@@ -298,6 +298,12 @@ static void board_close(void)
 static ULONG now_secs(void);            /* defined below, with the leases */
 static ULONG age(ULONG now, ULONG t);
 
+/* Requests served beside a long one; see "Beside a long request" below. */
+static void side_poll(void);
+static int side_watch(fd_set *rd, int maxfd);
+static int g_side_busy = 0;     /* 1 while such a request is being served */
+#define SIDE_PATIENCE 2         /* seconds such a client may take to send or read */
+
 /* WaitSelect takes the Ctrl-C it reports. Whoever asked gives up on the
  * request, but the signal was meant for the agent, so it is put back for the
  * main loop to find. */
@@ -364,7 +370,9 @@ static long recv_wait(ULONG began, ULONG allow)
 /* Read exactly len bytes. Returns 1 on success, 0 on EOF/error/break. */
 static int recv_all(int sock, UBYTE *buf, ULONG len)
 {
-    ULONG began = now_secs(), allow = RECV_BASE + len / 512;
+    /* Beside a long request nobody gets to hold the agent: that request
+     * stands still for as long. */
+    ULONG began = now_secs(), allow = g_side_busy ? SIDE_PATIENCE : RECV_BASE + len / 512;
     long wait;
 #ifdef AMIAGENT_SSL
     if (g_ssl) {
@@ -401,7 +409,7 @@ static int send_all(int sock, const UBYTE *buf, ULONG len)
     if (g_ssl) {
         while (len) {
             int put;
-            if (sock_writable(sock, 60) <= 0) return 0;
+            if (sock_writable(sock, g_side_busy ? SIDE_PATIENCE : 60) <= 0) return 0;
             put = SSL_write(g_ssl, buf, (int)(len > 0x7000 ? 0x7000 : len));
             if (put <= 0) return 0;
             buf += put;
@@ -416,7 +424,7 @@ static int send_all(int sock, const UBYTE *buf, ULONG len)
          * or a stalled link would otherwise park this single-threaded agent
          * in send() and every later connection with it (seen on the A4000
          * an hour into a RAWREAD run, 2026-11-05). */
-        if (sock_writable(sock, 60) <= 0) return 0;
+        if (sock_writable(sock, g_side_busy ? SIDE_PATIENCE : 60) <= 0) return 0;
         put = send(sock, (char *)buf, (int)(len > 0x7000 ? 0x7000 : len), 0);
         if (put < 0 && Errno() == EWOULDBLOCK) continue;
         if (put <= 0) return 0;
@@ -848,6 +856,7 @@ static int job_reply(int sock)
 
 static int do_exec(int sock, const UBYTE *payload, ULONG len)
 {
+    struct job *mine;
     UWORD timeout;
     ULONG waited = 0, limit;
     char msg[640];
@@ -913,12 +922,20 @@ static int do_exec(int sock, const UBYTE *payload, ULONG len)
      * A client that hangs up has stopped waiting whatever deadline it gave:
      * the command carries on as after the deadline, and the agent is free. */
     limit = (ULONG)timeout * 50UL;
+    mine = g_jobp;
     while (!g_job.done) {
         if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) break;
         if (waited >= limit) break;
         Delay(5);
         waited += 5;
         g_job.started = waited;
+        /* Somebody else may ask how things are meanwhile, or send BREAK. An
+         * ABANDON from there takes the command out of this slot: it is no
+         * longer ours to wait for. */
+        side_poll();
+        if (g_jobp != mine)
+            return send_err(sock, "the command was abandoned from another "
+                                  "connection; it is still running");
         if (waited % 50 == 0 && client_left(sock)) {
             say("exec: nobody waits any more, command left running\n");
             break;
@@ -948,6 +965,8 @@ static int do_abandon(int sock)
     abandoned_reap();
     if (!g_job.busy) return send_err(sock, "no command is running");
     if (g_job.done) {
+        /* Beside the EXEC that waits for it, the result is that one's to send. */
+        if (g_side_busy) return send_resp(sock, ST_OK, "it has just finished", 20);
         job_reap();
         return send_resp(sock, ST_OK, "it had already finished", 23);
     }
@@ -1012,7 +1031,12 @@ static int do_break(int sock)
     char msg[160];
 
     if (!g_job.busy) return send_err(sock, "no command is running");
-    if (g_job.done) { job_reap(); return send_resp(sock, ST_OK, NULL, 0); }
+    /* Beside the EXEC that waits for it, the result is that one's to send. */
+    if (g_job.done) {
+        if (g_side_busy) return send_resp(sock, ST_OK, "it has just finished", 20);
+        job_reap();
+        return send_resp(sock, ST_OK, NULL, 0);
+    }
 
     hit = break_job();
     sprintf(msg, "sent Ctrl-C to %lu process(es); the command may take a "
@@ -1164,9 +1188,11 @@ static int do_arexx(int sock, const UBYTE *payload, ULONG len)
         FD_ZERO(&rd);
         FD_SET(sock, &rd);
         tv.tv_sec = 2; tv.tv_usec = 0;
-        n = WaitSelect(sock + 1, &rd, NULL, NULL, &tv, &sigs);
+        /* Wake for somebody who asks beside this, too. */
+        n = WaitSelect(side_watch(&rd, sock) + 1, &rd, NULL, NULL, &tv, &sigs);
 
         if (hsig && (sigs & hsig)) rexxhost_drain();
+        side_poll();
         if (sigs & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);  /* for the main loop */
             gone = 1;
@@ -2304,6 +2330,8 @@ static int do_info(int sock)
     buf_init(&b);
 
     sprintf(line, "agent=amiagent %s\n", AMIAGENT_VERSION); ok &= buf_str(&b, line);
+    /* Status requests are answered while an EXEC or AREXX waits. */
+    ok &= buf_str(&b, "beside=status\n");
     sprintf(line, "kickstart=%ld.%ld\n", (long)sb->LibNode.lib_Version,
             (long)sb->LibNode.lib_Revision); ok &= buf_str(&b, line);
     sprintf(line, "dos.library=%ld\n",
@@ -4788,24 +4816,44 @@ static int read_frame(int sock, UBYTE *code, ULONG *len, UBYTE *body, ULONG pref
     return 1;
 }
 
-static void serve(int sock, const char *client)
+/* One connection: who it is and the one command it asks for. */
+struct conn {
+    int sock;
+    int tls;                    /* came in on the TLS port */
+    void *ssl;                  /* its SSL *, once the handshake is done */
+    int state;                  /* SIDE_*: only for one kept beside a long request */
+    ULONG seq;                  /* order of arrival */
+    int authed, frames;
+    UBYTE code;
+    ULONG len, got;             /* the command's payload, and how much of it is read */
+    UBYTE *held;                /* that part, kept until the command can run */
+    char who[LEASE_NAMELEN];
+    char client[24];
+};
+
+static void conn_init(struct conn *c, int sock, int tls, const char *client)
 {
-    UBYTE *body = NULL;
+    memset(c, 0, sizeof *c);
+    c->sock = sock;
+    c->tls = tls;
+    c->authed = !g_have_token;
+    if (client) { strncpy(c->client, client, sizeof c->client - 1); }
+}
+
+/* Read up to the command: AUTH and AS come before it. 1 = the command's
+ * header is in `c` and the first `c->got` bytes of its payload in `body`,
+ * 0 = the connection is done with. */
+static int conn_command(struct conn *c, UBYTE *body, ULONG cap)
+{
+    int sock = c->sock;
     UBYTE code;
     ULONG len, got;
-    int authed = !g_have_token;
-    int frames = 0;
-    char who[LEASE_NAMELEN];
-
-    who[0] = '\0';
-    body = (UBYTE *)AllocVec(IOBUF, MEMF_ANY);
-    if (!body) { send_err(sock, "out of memory"); return; }
 
     for (;;) {
-        if (!read_frame(sock, &code, &len, body, IOBUF, &got)) break;
+        if (!read_frame(sock, &code, &len, body, cap, &got)) return 0;
         /* AUTH and AS come before the one command, once each. A client that
          * keeps sending them would never let go of the agent. */
-        if (++frames > 4) { send_err(sock, "too many frames before the command"); break; }
+        if (++c->frames > 4) { send_err(sock, "too many frames before the command"); return 0; }
 
         if (code == CMD_AUTH) {
             /* An agent with no token accepts the frame and moves on, rather
@@ -4813,106 +4861,129 @@ static void serve(int sock, const char *client)
              * fail against an open agent — that reads as "wrong password"
              * when the truth is "no password is set". */
             if (!g_have_token ||
-                (got == (ULONG)strlen(g_token) && memcmp(body, g_token, got) == 0)) {
-                authed = 1;
+                (got == len && got == (ULONG)strlen(g_token) && memcmp(body, g_token, got) == 0)) {
+                c->authed = 1;
                 send_resp(sock, ST_OK, NULL, 0);
                 continue;
             }
             say("auth: rejected\n");
             send_err(sock, "bad token");
-            break;
+            return 0;
         }
 
-        if (!authed) {
+        if (!c->authed) {
             send_resp(sock, ST_AUTH, NULL, 0);
-            break;
-        }
-
-        /* Every command except PUT and PUTRANGE fits its payload in the
-         * prefetch. */
-        if (code != CMD_PUT && code != CMD_PUTRANGE && len > got) {
-            send_err(sock, "payload larger than the 8 KiB command limit");
-            break;
+            return 0;
         }
 
         /* The client's name for leases: a preamble like AUTH, so every
          * command can be checked against the holder without changing the
          * shape of any existing request. */
         if (code == CMD_AS) {
-            if (got != len || got == 0) { send_err(sock, "AS needs a name"); break; }
-            clean_copy(who, sizeof who, body, got);
+            if (got != len || got == 0) { send_err(sock, "AS needs a name"); return 0; }
+            clean_copy(c->who, sizeof c->who, body, got);
             send_resp(sock, ST_OK, NULL, 0);
             continue;
         }
 
-        /* Lease and pause bookkeeping. PING, INFO, LOAD and the lease commands
-         * are always answered, so a waiting client can see what it waits for. */
-        if (code == CMD_CLAIM)   { lease_seen(who); do_claim(sock, who, body, got); break; }
-        if (code == CMD_RELEASE) { do_release(sock, who); break; }
-        if (code == CMD_LEASES)  { lease_seen(who); do_leases(sock, who); break; }
-        if (code != CMD_PING && code != CMD_INFO && code != CMD_LOAD && code != CMD_LAST &&
-            code != CMD_HELLO &&
-            !lease_gate(sock, who))
-            break;
+        c->code = code; c->len = len; c->got = got;
+        return 1;
+    }
+}
 
-        /* An informational client label for the status board. Handled before
-         * board_begin so it does not overwrite the activity line with itself -
-         * it is metadata about the connection, not a request to display. */
-        if (code == CMD_HELLO) {
-            ULONG n = got < sizeof g_board.driver - 1 ? got : sizeof g_board.driver - 1;
-            ULONG i;
-            ObtainSemaphore(&g_board.sem);
-            for (i = 0; i < n; i++) {
-                UBYTE c = body[i];
-                g_board.driver[i] = (c < 32 || c > 126) ? '.' : (char)c;
-            }
-            g_board.driver[n] = '\0';
-            ReleaseSemaphore(&g_board.sem);
-            send_resp(sock, ST_OK, NULL, 0);
-            break;
-        }
+/* Carry out the command of `c`. `body` holds its payload as far as it was
+ * read: all of it, but for PUT and PUTRANGE. `beside` is 1 for a request
+ * served while a long one waits; that one keeps the status board. */
+static void conn_run(struct conn *c, UBYTE *body, int beside)
+{
+    int sock = c->sock;
+    UBYTE code = c->code;
+    ULONG len = c->len, got = c->got;
+    const char *who = c->who;
 
-        board_begin(code, body, got, client);
-        g_state_cmd = code;
-
-        switch (code) {
-        case CMD_PING: do_ping(sock); break;
-        case CMD_EXEC: do_exec(sock, body, len); break;
-        case CMD_GET:  do_get(sock, body, len); break;
-        case CMD_PUT:  do_put(sock, body, got, len); break;
-        case CMD_PUTRANGE: do_putrange(sock, body, got, len); break;
-        case CMD_LIST: do_list(sock, body, len); break;
-        case CMD_INFO: do_info(sock); break;
-        case CMD_LOAD: do_load(sock); break;
-        case CMD_LAST: do_last(sock); break;
-        case CMD_CLIPGET: do_clipget(sock); break;
-        case CMD_CLIPPUT: do_clipput(sock, body, len); break;
-        case CMD_SHOT: do_shot(sock, body, len); break;
-        case CMD_HASH: do_hash(sock, body, len); break;
-        case CMD_SCREENS: do_screens(sock); break;
-        case CMD_POINTER: do_pointer(sock); break;
-        case CMD_UITREE: do_uitree(sock); break;
-        case CMD_UIACT: do_uiact(sock, body, len); break;
-        case CMD_MENUS: do_menus(sock, body, len); break;
-        case CMD_AREXX: do_arexx(sock, body, len); break;
-        case CMD_REXXPORTS: do_rexxports(sock); break;
-        case CMD_GETRANGE: do_getrange(sock, body, len); break;
-        case CMD_DEVICES: do_devices(sock); break;
-        case CMD_RAWREAD: do_rawread(sock, body, len); break;
-        case CMD_INPUT: do_input(sock, body, len); break;
-        case CMD_BREAK: do_break(sock); break;
-        case CMD_ABANDON: do_abandon(sock); break;
-        case CMD_REBOOT: do_reboot(sock); break;
-        default:       send_err(sock, "unknown command"); break;
-        }
-
-        board_done();
-
-        /* One command per connection, so the client always knows exactly what
-         * state the socket is in. AUTH is the one exception, handled above. */
-        break;
+    /* Every command except PUT and PUTRANGE fits its payload in the
+     * prefetch. */
+    if (code != CMD_PUT && code != CMD_PUTRANGE && len > got) {
+        send_err(sock, "payload larger than the 8 KiB command limit");
+        return;
     }
 
+    /* Lease and pause bookkeeping. PING, INFO, LOAD and the lease commands
+     * are always answered, so a waiting client can see what it waits for. */
+    if (code == CMD_CLAIM)   { lease_seen(who); do_claim(sock, who, body, got); return; }
+    if (code == CMD_RELEASE) { do_release(sock, who); return; }
+    if (code == CMD_LEASES)  { lease_seen(who); do_leases(sock, who); return; }
+    if (code != CMD_PING && code != CMD_INFO && code != CMD_LOAD && code != CMD_LAST &&
+        code != CMD_HELLO &&
+        !lease_gate(sock, who))
+        return;
+
+    /* An informational client label for the status board. Handled before
+     * board_begin so it does not overwrite the activity line with itself -
+     * it is metadata about the connection, not a request to display. */
+    if (code == CMD_HELLO) {
+        ULONG n = got < sizeof g_board.driver - 1 ? got : sizeof g_board.driver - 1;
+        ULONG i;
+        ObtainSemaphore(&g_board.sem);
+        for (i = 0; i < n; i++) {
+            UBYTE ch = body[i];
+            g_board.driver[i] = (ch < 32 || ch > 126) ? '.' : (char)ch;
+        }
+        g_board.driver[n] = '\0';
+        ReleaseSemaphore(&g_board.sem);
+        send_resp(sock, ST_OK, NULL, 0);
+        return;
+    }
+
+    if (!beside) {
+        board_begin(code, body, got, c->client);
+        g_state_cmd = code;
+    }
+
+    switch (code) {
+    case CMD_PING: do_ping(sock); break;
+    case CMD_EXEC: do_exec(sock, body, len); break;
+    case CMD_GET:  do_get(sock, body, len); break;
+    case CMD_PUT:  do_put(sock, body, got, len); break;
+    case CMD_PUTRANGE: do_putrange(sock, body, got, len); break;
+    case CMD_LIST: do_list(sock, body, len); break;
+    case CMD_INFO: do_info(sock); break;
+    case CMD_LOAD: do_load(sock); break;
+    case CMD_LAST: do_last(sock); break;
+    case CMD_CLIPGET: do_clipget(sock); break;
+    case CMD_CLIPPUT: do_clipput(sock, body, len); break;
+    case CMD_SHOT: do_shot(sock, body, len); break;
+    case CMD_HASH: do_hash(sock, body, len); break;
+    case CMD_SCREENS: do_screens(sock); break;
+    case CMD_POINTER: do_pointer(sock); break;
+    case CMD_UITREE: do_uitree(sock); break;
+    case CMD_UIACT: do_uiact(sock, body, len); break;
+    case CMD_MENUS: do_menus(sock, body, len); break;
+    case CMD_AREXX: do_arexx(sock, body, len); break;
+    case CMD_REXXPORTS: do_rexxports(sock); break;
+    case CMD_GETRANGE: do_getrange(sock, body, len); break;
+    case CMD_DEVICES: do_devices(sock); break;
+    case CMD_RAWREAD: do_rawread(sock, body, len); break;
+    case CMD_INPUT: do_input(sock, body, len); break;
+    case CMD_BREAK: do_break(sock); break;
+    case CMD_ABANDON: do_abandon(sock); break;
+    case CMD_REBOOT: do_reboot(sock); break;
+    default:       send_err(sock, "unknown command"); break;
+    }
+
+    if (!beside) board_done();
+}
+
+/* One command per connection, so the client always knows exactly what state
+ * the socket is in. */
+static void serve(int sock, const char *client)
+{
+    struct conn c;
+    UBYTE *body = (UBYTE *)AllocVec(IOBUF, MEMF_ANY);
+
+    if (!body) { send_err(sock, "out of memory"); return; }
+    conn_init(&c, sock, 0, client);
+    if (conn_command(&c, body, IOBUF)) conn_run(&c, body, 0);
     FreeVec(body);
 }
 
@@ -5040,7 +5111,8 @@ static void ssl_cleanup(void)
 
 /* Serve one accepted TLS connection: wrap the socket, complete the handshake,
  * then run the normal request path with g_ssl set so every byte is encrypted. */
-static void serve_tls(int sock, const char *client)
+/* The handshake on a connection that has begun to speak. NULL = it failed. */
+static SSL *tls_accept(int sock)
 {
     SSL *ssl;
     struct timeval tv;
@@ -5048,20 +5120,32 @@ static void serve_tls(int sock, const char *client)
     /* The handshake blocks, and it comes before any token: a connection that
      * says nothing must not be able to hold the agent. The socket timeouts
      * cover one that stops half way, where the TCP/IP stack supports them. */
-    if (sock_readable(sock, 20) <= 0) return;
-    tv.tv_sec = 60; tv.tv_usec = 0;
+    if (sock_readable(sock, g_side_busy ? SIDE_PATIENCE : 20) <= 0) return NULL;
+    tv.tv_sec = g_side_busy ? 5 : 60; tv.tv_usec = 0;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (char *)&tv, sizeof tv);
     setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (char *)&tv, sizeof tv);
 
     ssl = SSL_new(g_ssl_ctx);
-    if (!ssl) return;
+    if (!ssl) return NULL;
     SSL_set_fd(ssl, sock);
-    if (SSL_accept(ssl) <= 0) { SSL_free(ssl); return; }
+    if (SSL_accept(ssl) <= 0) { SSL_free(ssl); return NULL; }
+    return ssl;
+}
+
+static void tls_done(SSL *ssl)
+{
+    SSL_shutdown(ssl);
+    SSL_free(ssl);
+}
+
+static void serve_tls(int sock, const char *client)
+{
+    SSL *ssl = tls_accept(sock);
+    if (!ssl) return;
     g_ssl = ssl;
     serve(sock, client);
     g_ssl = NULL;
-    SSL_shutdown(ssl);
-    SSL_free(ssl);
+    tls_done(ssl);
 }
 #endif /* AMIAGENT_SSL */
 
@@ -5249,11 +5333,218 @@ static int port_accept(struct listener *l, struct sockaddr_in *ca, int block)
     return cs;
 }
 
+static struct listener ports[2] = { { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 } };  /* plain, TLS */
+
+/* ------------------------------------------------------------------ *
+ * Beside a long request
+ *
+ * The agent does one thing at a time, and that stays so. But where it only
+ * waits - for the command of an EXEC, for an ARexx program - it looks at its
+ * ports as well. A connection that
+ * asks how things are (PING, INFO, LOAD, LAST, LEASES) or wants the command
+ * stopped (BREAK, ABANDON) is answered there and then. Anything else is kept
+ * with its command read, and runs when the long request is over, in the
+ * order of arrival: for those nothing changes but where they wait.
+ *
+ * One level deep: a request served beside another never looks at the ports
+ * itself. At most SIDE_MAX connections are kept; more wait unaccepted, as
+ * every second connection did before.
+ * ------------------------------------------------------------------ */
+
+#define SIDE_MAX   4
+#define SIDE_BUF   1024         /* the part of a kept command's payload read early */
+#define SIDE_FREE  0
+#define SIDE_FRESH 1            /* accepted, has not spoken yet */
+#define SIDE_HELD  2            /* its command is read and waits its turn */
+#define SIDE_RUNS  3            /* its command is the one being carried out */
+
+static struct conn g_side[SIDE_MAX];
+static ULONG g_side_seq = 0;
+
+#ifdef AMIAGENT_SSL
+#define SSL_NOW()   ((void *)g_ssl)
+#define SSL_USE(p)  (g_ssl = (SSL *)(p))
+#else
+#define SSL_NOW()   NULL
+#define SSL_USE(p)  ((void)(p))
+#endif
+
+/* What may be answered while another request waits: it reads the agent's
+ * state or tells the running command to stop, and is done at once. */
+static int side_light(UBYTE code)
+{
+    return code == CMD_PING || code == CMD_INFO || code == CMD_LOAD || code == CMD_LAST
+        || code == CMD_LEASES || code == CMD_BREAK || code == CMD_ABANDON;
+}
+
+static void side_drop(struct conn *c)
+{
+#ifdef AMIAGENT_SSL
+    if (c->ssl) { g_ssl = NULL; tls_done((SSL *)c->ssl); }
+#endif
+    CloseSocket(c->sock);
+    if (c->held) FreeVec(c->held);
+    memset(c, 0, sizeof *c);            /* SIDE_FREE */
+}
+
+/* The handshake, if it is still owed, and this connection's transport made
+ * the current one. 0 = the handshake failed. */
+static int side_use(struct conn *c)
+{
+#ifdef AMIAGENT_SSL
+    if (c->tls && !c->ssl) {
+        g_ssl = NULL;
+        c->ssl = tls_accept(c->sock);
+        if (!c->ssl) return 0;
+    }
+#endif
+    SSL_USE(c->ssl);
+    return 1;
+}
+
+/* A TLS connection costs tens of kilobytes while it is kept. With little
+ * memory left it waits unaccepted, as it did before. */
+static int side_tls_room(void) { return AvailMem(MEMF_ANY) >= 1024UL * 1024UL; }
+
+/* Add what a wait should wake for to `rd`: the ports while a place is free,
+ * and the kept connections that have not spoken yet. Returns the new maxfd. */
+static int side_watch(fd_set *rd, int maxfd)
+{
+    int i, room = 0;
+
+    if (g_side_busy) return maxfd;
+    for (i = 0; i < SIDE_MAX; i++) {
+        if (g_side[i].state == SIDE_FREE) room = 1;
+        else if (g_side[i].state == SIDE_FRESH) {
+            FD_SET(g_side[i].sock, rd);
+            if (g_side[i].sock > maxfd) maxfd = g_side[i].sock;
+        }
+    }
+    if (room)
+        for (i = 0; i < 2; i++) {
+            if (ports[i].fd < 0 || (i == 1 && !side_tls_room())) continue;
+            FD_SET(ports[i].fd, rd);
+            if (ports[i].fd > maxfd) maxfd = ports[i].fd;
+        }
+    return maxfd;
+}
+
+/* A kept connection has begun to speak: read its command. Answer it if it is
+ * a light one, else keep it for later. */
+static void side_begin(struct conn *c)
+{
+    static UBYTE buf[SIDE_BUF];
+
+    if (!side_use(c) || !conn_command(c, buf, SIDE_BUF)) { side_drop(c); return; }
+    if (side_light(c->code)) {
+        conn_run(c, buf, 1);
+        side_drop(c);
+        return;
+    }
+    if (c->got) {
+        c->held = (UBYTE *)AllocVec(c->got, MEMF_ANY);
+        if (!c->held) { send_err(c->sock, "out of memory"); side_drop(c); return; }
+        CopyMem(buf, c->held, c->got);
+    }
+    c->state = SIDE_HELD;
+}
+
+/* Called where a long request waits. Takes no signal and never waits itself,
+ * except for a client in the middle of sending its command. */
+static void side_poll(void)
+{
+    fd_set rd;
+    struct timeval tv;
+    struct sockaddr_in ca;
+    void *outer;
+    int i, k, maxfd;
+
+    if (g_side_busy) return;
+    FD_ZERO(&rd);
+    maxfd = side_watch(&rd, -1);
+    if (maxfd < 0) return;
+    tv.tv_sec = 0; tv.tv_usec = 0;
+    if (WaitSelect(maxfd + 1, &rd, NULL, NULL, &tv, NULL) <= 0) return;
+
+    g_side_busy = 1;
+    outer = SSL_NOW();
+
+    /* Those that were kept and now speak. Before the new ones, whose sockets
+     * are not in `rd`: they are looked at the next time round. */
+    for (k = 0; k < SIDE_MAX; k++)
+        if (g_side[k].state == SIDE_FRESH && FD_ISSET(g_side[k].sock, &rd)) side_begin(&g_side[k]);
+
+    for (i = 0; i < 2; i++) {
+        int cs;
+        if (ports[i].fd < 0 || !FD_ISSET(ports[i].fd, &rd)) continue;
+        for (k = 0; k < SIDE_MAX && g_side[k].state != SIDE_FREE; k++) ;
+        if (k == SIDE_MAX) break;
+        cs = port_accept(&ports[i], &ca, i == 1);   /* AmiSSL wants it blocking */
+        if (cs < 0) { Delay(2); continue; }         /* reported, then not there: no spinning */
+        conn_init(&g_side[k], cs, i == 1, (const char *)Inet_NtoA(ca.sin_addr.s_addr));
+        g_side[k].state = SIDE_FRESH;
+        g_side[k].seq = ++g_side_seq;
+    }
+
+    SSL_USE(outer);
+    g_side_busy = 0;
+}
+
+/* The long request is over: carry out what was kept meanwhile, oldest first.
+ * 1 = something was done. Called from the main loop only. */
+static int side_drain(void)
+{
+    int did = 0;
+
+    for (;;) {
+        struct conn *c = NULL;
+        UBYTE *body;
+        ULONG want;
+        int k, ok = 1;
+
+        /* The agent is to stop: what was kept is not started, and the way
+         * out closes it. */
+        if ((SetSignal(0, 0) & SIGBREAKF_CTRL_C) || g_stop) break;
+
+        for (k = 0; k < SIDE_MAX; k++)
+            if ((g_side[k].state == SIDE_FRESH || g_side[k].state == SIDE_HELD)
+                && (!c || g_side[k].seq < c->seq)) c = &g_side[k];
+        if (!c) break;
+        did = 1;
+
+        body = (UBYTE *)AllocVec(IOBUF, MEMF_ANY);
+        if (!side_use(c)) ok = 0;
+        else if (!body) { send_err(c->sock, "out of memory"); ok = 0; }
+        else if (c->state == SIDE_FRESH) {
+            /* Never spoke while the other request ran: now it has the agent
+             * to itself, as a new connection would. */
+            c->state = SIDE_RUNS;
+            ok = conn_command(c, body, IOBUF);
+        } else if (c->got == c->len && client_left(c->sock)) {
+            /* Gave up waiting: nothing is run for nobody. Only asked where
+             * the whole payload is in hand: the asking reads and drops what
+             * has arrived, and that would be the rest of the payload. */
+            ok = 0;
+        } else {
+            /* The rest of what a command has in hand when it starts. */
+            c->state = SIDE_RUNS;
+            want = c->len < IOBUF ? c->len : IOBUF;
+            if (c->got) CopyMem(c->held, body, c->got);
+            if (want > c->got) ok = recv_all(c->sock, body + c->got, want - c->got);
+            c->got = want;
+        }
+        if (ok) conn_run(c, body, 0);
+        if (body) FreeVec(body);
+        side_drop(c);
+        SSL_USE(NULL);
+    }
+    return did;
+}
+
 static __attribute__((noinline)) int agent_main(void)
 {
     struct RDArgs *rda;
     struct args a;
-    static struct listener ports[2] = { { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 } };  /* plain, TLS */
     const char *step;
     int port = 7846;
     int i;
@@ -5436,6 +5727,9 @@ static __attribute__((noinline)) int agent_main(void)
         ULONG sigs = SIGBREAKF_CTRL_C | portsig | cxsig;
         long n;
 
+        /* What arrived beside a long request and had to wait for its end. */
+        side_drain();
+
         jobs_tidy();
         rexxleft_reap();
         state_tick();
@@ -5511,6 +5805,8 @@ out:
     rexxhost_close();
     input_close();
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
+    for (i = 0; i < SIDE_MAX; i++)
+        if (g_side[i].state != SIDE_FREE) side_drop(&g_side[i]);
     for (i = 0; i < 2; i++)
         if (ports[i].fd >= 0) CloseSocket(ports[i].fd);
 #ifdef AMIAGENT_SSL
