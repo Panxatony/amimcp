@@ -96,6 +96,67 @@ final class Fleet: ObservableObject {
         UserDefaults.standard.object(forKey: loadKey) == nil || UserDefaults.standard.bool(forKey: loadKey)
     }
 
+    // ---- reserving an Amiga ----------------------------------------------
+
+    /// The name this Mac gives the Amigas it reserves. The Amiga decides by
+    /// it which priority is allowed (ENV:amiagent.prio).
+    nonisolated static let leaseNameKey = "amifleet.leaseName"
+    nonisolated static var leaseName: String {
+        let kept = Leases.clean(UserDefaults.standard.string(forKey: leaseNameKey) ?? "")
+        if !kept.isEmpty { return kept }
+        let made = "amifleet-" + String(UUID().uuidString.prefix(4)).lowercased()
+        UserDefaults.standard.set(made, forKey: leaseNameKey)
+        return made
+    }
+
+    /// The machines this Mac holds or waits for.
+    @Published private(set) var reserving: Set<UUID> = []
+    /// Why reserving one did not work, to show on its tile.
+    @Published var leaseTrouble: [UUID: String] = [:]
+    private var claimed: [UUID: Date] = [:]
+
+    func reserve(_ m: Machine) {
+        reserving.insert(m.id)
+        leaseTrouble[m.id] = nil
+        Reserved.shared.add(m.id, m.client)
+        claim(m)
+    }
+
+    func unreserve(_ m: Machine) {
+        reserving.remove(m.id)
+        claimed[m.id] = nil
+        Reserved.shared.remove(m.id)
+        Task {
+            try? await m.client.release()
+            if let now = try? await m.client.leases() { status[m.id]?.lease = now }
+        }
+    }
+
+    private func claim(_ m: Machine) {
+        claimed[m.id] = Date()
+        Task {
+            do {
+                let now = try await m.client.claim(as: Self.leaseName, note: "amifleet")
+                guard reserving.contains(m.id) else { return }
+                status[m.id]?.lease = now
+                leaseTrouble[m.id] = nil
+            } catch AmigaWireError.refused(let why) {
+                // The agent said no: there is nothing to keep asking for.
+                reserving.remove(m.id); Reserved.shared.remove(m.id)
+                leaseTrouble[m.id] = why
+            } catch {}                                      // offline for a moment: the next round asks again
+        }
+    }
+
+    /// Keep what is reserved: a lease runs out, and a place in the queue is
+    /// lost after three minutes of silence.
+    private func keepLease(_ id: UUID, _ st: MachineStatus) {
+        guard reserving.contains(id), st.online, let m = machine(id) else { return }
+        let since = Date().timeIntervalSince(claimed[id] ?? .distantPast)
+        let mine = st.lease?.mine == true
+        if mine ? (st.lease?.secondsLeft ?? 0) < 240 && since > 30 : since > 60 { claim(m) }
+    }
+
     private var pollTask: Task<Void, Never>?
     private var scheduleTask: Task<Void, Never>?
     private var memory: [UUID: AmigaMemory] = [:]
@@ -215,6 +276,7 @@ final class Fleet: ObservableObject {
                 status[id] = merged
                 learnMemory(id, merged)
                 learnLast(id, merged)
+                keepLease(id, merged)
             }
         }
     }
@@ -346,5 +408,22 @@ final class Fleet: ObservableObject {
             p = cur.pointee.ifa_next
         }
         return Array(out)
+    }
+}
+
+/// The clients of the Amigas this Mac has reserved, for giving them back when
+/// the app quits. Kept outside the main actor, where quitting cannot wait.
+final class Reserved: @unchecked Sendable {
+    static let shared = Reserved()
+    private let lock = NSLock()
+    private var clients: [UUID: AmigaClient] = [:]
+
+    func add(_ id: UUID, _ client: AmigaClient) { lock.lock(); clients[id] = client; lock.unlock() }
+    func remove(_ id: UUID) { lock.lock(); clients[id] = nil; lock.unlock() }
+
+    /// Give every one back. Two seconds each at most.
+    func releaseAll() {
+        lock.lock(); let all = Array(clients.values); clients = [:]; lock.unlock()
+        for c in all { c.releaseNow() }
     }
 }

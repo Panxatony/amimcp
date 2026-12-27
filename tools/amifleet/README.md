@@ -43,6 +43,8 @@ In English and German.
   and a name too long for the older file systems is caught before it is cut off. The list selects,
   sorts and takes the keyboard like one in the Finder; rename, new drawer, and several files at once.
   A large upload takes the place of the old file only once it has arrived whole.
+- **Reserving**: reserve an Amiga for this Mac or queue for it, so that other clients of the agent
+  take turns with amifleet (agent 0.17).
 - **Clipboard**: copy text between the Mac's clipboard and the Amiga's, only when you ask (agent 0.20).
 - **ARexx, tasks, drives** — write, run and keep ARexx scripts; see tasks and set
   their priority; disks and partitions in the report.
@@ -133,7 +135,8 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
 - `AmigaKit/AmigaWire.swift` — the protocol as a standalone library, on
   blocking BSD sockets (one request per connection, AUTH-then-command,
   big-endian framing) with async wrappers. Shared by the GUI and the test CLI.
-- `AmigaKit/AgentCommands.swift` — BREAK/ABANDON, REBOOT, LEASES, PUTRANGE, HAM/EHB.
+- `AmigaKit/AgentCommands.swift` — BREAK/ABANDON, REBOOT, LEASES with AS, CLAIM and RELEASE,
+  PUTRANGE, HAM/EHB.
   The agent serves one connection at a time and accepts nothing while it waits
   for an EXEC, so the shell waits 5 s at most and then follows the command
   through its capture file in `T:`.

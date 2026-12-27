@@ -68,6 +68,52 @@ final class AgentCommandTests: XCTestCase {
         XCTAssertEqual(out, "*** Break\n")
     }
 
+    func testReservingTheAmiga() async throws {
+        try start("lease")
+        let c = client
+        defer { Leases.set(nil, "127.0.0.1", port) }
+        let v1 = try await c.leases().blocksUs
+        XCTAssertFalse(v1)
+        // Free: it is ours, and what we ask from now on carries the name.
+        let got = try await c.claim(as: "amifleet-test")
+        XCTAssertTrue(got.mine)
+        XCTAssertEqual(Leases.name("127.0.0.1", port), "amifleet-test")
+        let again = try await c.leases()
+        XCTAssertTrue(again.mine)
+        XCTAssertFalse(again.blocksUs)
+        let v2 = try await c.exec("Echo hallo").1
+        XCTAssertEqual(v2, "Echo hallo")
+        // Given back: no name any more, and nobody holds it.
+        try await c.release()
+        XCTAssertNil(Leases.name("127.0.0.1", port))
+        let v3 = try await c.leases().holder
+        XCTAssertEqual(v3, "")
+    }
+
+    func testQueueingBehindSomebodyElse() async throws {
+        try start("lease")
+        let c = client
+        defer { Leases.set(nil, "127.0.0.1", port) }
+        _ = try await c.exec("take raytracer-1")
+        do { _ = try await c.exec("Echo"); XCTFail("not refused") }
+        catch AmigaWireError.refused(let why) { XCTAssertTrue(why.hasPrefix("BUSY: "), why) }
+        let queued = try await c.claim(as: "amifleet-test")
+        XCTAssertFalse(queued.mine)
+        XCTAssertTrue(queued.blocksUs)
+        XCTAssertEqual(queued.place, 1)
+        XCTAssertEqual(queued.holder, "raytracer-1")
+        // Leaving the queue.
+        try await c.release()
+        let v4 = try await c.leases().waiting
+        XCTAssertEqual(v4, [])
+    }
+
+    func testLeaseNamesAreCleaned() {
+        XCTAssertEqual(Leases.clean("amifleet Büro\n"), "amifleetBüro")
+        XCTAssertEqual(Leases.clean(String(repeating: "x", count: 40)).count, 31)
+        XCTAssertEqual(Leases.clean("€uro"), "uro")
+    }
+
     func testSilentAgentIsNotWaitedFor() async throws {
         try start()
         let c = client
@@ -121,7 +167,7 @@ final class AgentCommandTests: XCTestCase {
     func testLeases() async throws {
         try start()
         let l = try await client.leases()
-        XCTAssertEqual(l, LeaseStatus(paused: false, holder: "raytracer-1", secondsLeft: 240, note: "Test", queued: 2))
+        XCTAssertEqual(l, LeaseStatus(paused: false, holder: "raytracer-1", secondsLeft: 240, note: "Test", queued: 2, waiting: ["a"]))
         XCTAssertTrue(l.blocksUs)
         XCTAssertFalse(LeaseStatus.parse("paused=0\nholder=\nqueue=0\n").blocksUs)
         XCTAssertTrue(LeaseStatus.parse("paused=1\nholder=\n").blocksUs)

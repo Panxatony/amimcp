@@ -134,6 +134,8 @@ public struct AmigaClient: Sendable {
     func once(_ code: UInt8, _ payload: Data = Data(),
                       timeout: TimeInterval = 10) throws -> Data {
         let auth = try AmigaText.encode(token)
+        // Who is asking, while this Mac has reserved the Amiga or waits for it.
+        let name = try Leases.name(host, port).map { try AmigaText.encode($0) }
         // Prefer TLS. Plain is used only for an agent that has never answered
         // over TLS, and only when the tunnel could not be opened at all: once a
         // command may have been sent, repeating it could run it twice.
@@ -156,7 +158,7 @@ public struct AmigaClient: Sendable {
                 }
                 tlsFailed = true
             }
-            if !tlsFailed { return try exchangeTLS(t, code, payload, auth: auth) }
+            if !tlsFailed { return try exchangeTLS(t, code, payload, auth: auth, name: name) }
         }
         let fd = try connect(timeout: timeout)
         defer { close(fd) }
@@ -167,13 +169,17 @@ public struct AmigaClient: Sendable {
             try sendFrame(fd, Self.cmdAuth, auth)
             _ = try readResponse(fd)     // empty OK, or throws
         }
+        if let name {
+            try sendFrame(fd, Self.cmdAs, name)
+            _ = try readResponse(fd)
+        }
         try sendFrame(fd, code, payload)
         return try readResponse(fd)
     }
 
     /// One request/response inside an open tunnel.
     private func exchangeTLS(_ t: TLSTransport, _ code: UInt8, _ payload: Data,
-                             auth: Data) throws -> Data {
+                             auth: Data, name: Data?) throws -> Data {
         // Pin on the first well-formed answer, so that some unrelated TLS
         // service met during a LAN scan is not remembered as an agent.
         func read() throws -> Data {
@@ -191,6 +197,10 @@ public struct AmigaClient: Sendable {
         }
         if !auth.isEmpty {
             try t.send(Self.buildFrame(Self.cmdAuth, auth))
+            _ = try read()
+        }
+        if let name {
+            try t.send(Self.buildFrame(Self.cmdAs, name))
             _ = try read()
         }
         try t.send(Self.buildFrame(code, payload))

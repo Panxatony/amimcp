@@ -35,9 +35,21 @@ public struct LeaseStatus: Equatable, Sendable {
     public var secondsLeft = 0
     public var note = ""
     public var queued = 0
+    /// Who waits, best placed first.
+    public var waiting: [String] = []
+    /// The name this connection gave, if it gave one.
+    public var you = ""
+
+    /// This Mac holds the Amiga.
+    public var mine: Bool { !you.isEmpty && holder.caseInsensitiveCompare(you) == .orderedSame }
+    /// This Mac's place in the queue, 1 being next; nil if it does not wait.
+    public var place: Int? {
+        guard !you.isEmpty else { return nil }
+        return waiting.firstIndex { $0.caseInsensitiveCompare(you) == .orderedSame }.map { $0 + 1 }
+    }
 
     /// Everything but INFO is refused right now.
-    public var blocksUs: Bool { paused || !holder.isEmpty }
+    public var blocksUs: Bool { paused || (!holder.isEmpty && !mine) }
 
     static func parse(_ text: String) -> LeaseStatus {
         var s = LeaseStatus()
@@ -50,10 +62,37 @@ public struct LeaseStatus: Equatable, Sendable {
             case "holder_left": s.secondsLeft = Int(value) ?? 0
             case "holder_note": s.note = value
             case "queue": s.queued = Int(value) ?? 0
+            case "you": s.you = value
+            case let key where key.hasPrefix("q") && Int(key.dropFirst()) != nil:
+                s.waiting.append(String(value.prefix { $0 != " " }))        // "name prio=.. waited=.. note=.."
             default: break
             }
         }
         return s
+    }
+}
+
+/// The name this Mac gives an Amiga it has reserved or waits for. Sending it
+/// costs a request on every connection, so it is given only meanwhile.
+public enum Leases {
+    private static let lock = NSLock()
+    private static var names: [String: String] = [:]
+
+    public static func name(_ host: String, _ port: UInt16) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return names["\(host):\(port)"]
+    }
+
+    static func set(_ name: String?, _ host: String, _ port: UInt16) {
+        lock.lock(); defer { lock.unlock() }
+        names["\(host):\(port)"] = name
+    }
+
+    /// What the agent takes as a name: up to 31 printable characters of
+    /// Latin-1, no spaces (a space ends the name in its listing).
+    public static func clean(_ name: String) -> String {
+        let kept = name.unicodeScalars.filter { $0.value > 0x20 && $0.value < 0x100 && $0.value != 0x7F && !(0x80...0x9F).contains($0.value) }
+        return String(String(String.UnicodeScalarView(kept)).prefix(31))
     }
 }
 
@@ -79,6 +118,9 @@ extension AmigaClient {
     static let cmdAbandon: UInt8 = 0x17
     static let cmdReboot: UInt8 = 0x18
     static let cmdPutRange: UInt8 = 0x19
+    static let cmdAs: UInt8 = 0x1A
+    static let cmdClaim: UInt8 = 0x1B
+    static let cmdRelease: UInt8 = 0x1C
     static let cmdLeases: UInt8 = 0x1D
     static let cmdLoad: UInt8 = 0x1E
     static let cmdLast: UInt8 = 0x1F
@@ -170,6 +212,36 @@ extension AmigaClient {
 
     public func leases() async throws -> LeaseStatus {
         LeaseStatus.parse(AmigaText.decode(try await send(Self.cmdLeases)))
+    }
+
+    /// Reserve the Amiga under `name`, or queue for it; again, to keep either.
+    /// From then on every request of this Mac to that Amiga carries the name.
+    /// Priority 0 asks for the highest the Amiga allows that name.
+    @discardableResult
+    public func claim(as name: String, note: String = "", ttl: UInt16 = 600) async throws -> LeaseStatus {
+        Leases.set(name, host, port)
+        var payload = Data([0, 0, UInt8(ttl >> 8), UInt8(ttl & 0xFF)])
+        payload.append(try AmigaText.encode(note))
+        do {
+            return LeaseStatus.parse(AmigaText.decode(try await send(Self.cmdClaim, payload)))
+        } catch {
+            if case AmigaWireError.refused = error { Leases.set(nil, host, port) }   // not taken: no name to carry
+            throw error
+        }
+    }
+
+    /// The same without waiting long, for when the app is about to quit.
+    public func releaseNow() {
+        guard Leases.name(host, port) != nil else { return }
+        _ = try? request(Self.cmdRelease, timeout: 2)
+        Leases.set(nil, host, port)
+    }
+
+    /// Give the Amiga back, or leave the queue, and stop giving a name.
+    public func release() async throws {
+        defer { Leases.set(nil, host, port) }
+        guard Leases.name(host, port) != nil else { return }
+        _ = try await send(Self.cmdRelease)
     }
 
     public func load() async throws -> AmigaLoad {

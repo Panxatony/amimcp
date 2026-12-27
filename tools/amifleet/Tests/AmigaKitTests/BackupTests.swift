@@ -148,6 +148,24 @@ final class BackupTests: XCTestCase {
         XCTAssertTrue(RestorePlan(state: m, now: m.files).send.isEmpty)
     }
 
+    func testRestorePlanNamesWhatIsNewerOnTheAmiga() {
+        var m = BackupManifest(machine: "A1200", taken: Date(), roots: ["S:"])
+        m.files = ["S:User-Startup": file(1513, "26-Dec-26 20:42:39"), "S:old": file(5, "26-Dec-26 20:00:00"),
+                   "S:odd": file(5, "26-Dec-26 20:00:00"), "S:gone": file(7), "S:size": file(9)]
+        let now: [String: BackupManifest.File] = [
+            "S:User-Startup": file(1683, "26-Dec-26 21:58:23"),           // changed after the backup
+            "S:old": file(5, "25-Dez-26 09:00:00"),                       // older there, and a German month
+            "S:odd": file(5, "Today 09:00:00"),                           // unreadable: better safe
+            "S:size": file(4)]                                            // same date, another size
+        let plan = RestorePlan(state: m, now: now)
+        XCTAssertEqual(plan.send, ["S:gone", "S:odd", "S:old", "S:size", "S:User-Startup"])
+        XCTAssertEqual(plan.newer, ["S:odd", "S:User-Startup"])
+        let spared = plan.sparingNewer
+        XCTAssertEqual(spared.send, ["S:gone", "S:old", "S:size"])
+        XCTAssertEqual(spared.bytes, 7 + 5 + 9)
+        XCTAssertTrue(spared.newer.isEmpty)
+    }
+
     func testDrawersAboveAndDates() {
         XCTAssertEqual(BackupStore.drawers(above: "Work:a/b/c").map { "\($0.dir)|\($0.name)" }, ["Work:|a", "Work:a|b"])
         XCTAssertTrue(BackupStore.drawers(above: "S:Startup-Sequence").isEmpty)

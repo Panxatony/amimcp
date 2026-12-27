@@ -78,6 +78,11 @@ struct FleetView: View {
                                     if m.client.hasPinnedCertificate {
                                         Button(t("Forget certificate…", "Zertifikat vergessen…")) { forgetting = m }
                                     }
+                                    if fleet.reserving.contains(m.id) {
+                                        Button(t("Give Up the Reservation", "Reservierung freigeben")) { fleet.unreserve(m) }
+                                    } else if let st = fleet.status[m.id], st.online, st.supports(.leases) {
+                                        Button(t("Reserve Amiga", "Amiga reservieren")) { fleet.reserve(m) }
+                                    }
                                     Divider()
                                     Button(t("Remove…", "Entfernen…"), role: .destructive) { removing = m }
                                 }
@@ -283,6 +288,15 @@ struct MachineTile: View {
                             .help(t("Shell, screen and files are refused until then.",
                                     "Shell, Bildschirm und Dateien sind bis dahin gesperrt."))
                     }
+                    if status.online, let lease = status.lease, !lease.blocksUs, let ours = ownLeaseText(lease) {
+                        Text(ours).font(theme.font(10)).foregroundColor(theme.accent).lineLimit(2)
+                            .help(t("Other programs are refused meanwhile. Give it up in the Amiga menu.",
+                                    "Andere Programme werden so lange abgewiesen. Freigeben im Menü Amiga."))
+                    }
+                    if let why = fleet.leaseTrouble[machine.id] {
+                        Text(t("Not reserved: \(why)", "Nicht reserviert: \(why)")).font(theme.font(10))
+                            .foregroundColor(theme.error).lineLimit(2)
+                    }
                     if status.online { BusyNote(host: machine.host) }
                     if status.crashUnseen, let last = status.last {
                         Button { openWindow(id: "crash", value: machine.id) } label: {
@@ -334,7 +348,15 @@ struct MachineTile: View {
         if l.paused { return t("Paused at the Amiga", "Am Amiga pausiert") }
         let left = l.secondsLeft >= 60 ? "\(l.secondsLeft / 60) min" : "\(l.secondsLeft) s"
         return t("In use by \(l.holder), \(left) left", "Belegt von \(l.holder), noch \(left)")
-            + (l.note.isEmpty ? "" : ": \(l.note)")
+            + (l.note.isEmpty || l.note == "amifleet" ? "" : ": \(l.note)")
+            + (l.place.map { t(". This Mac waits, place \($0)", ". Dieser Mac wartet, Platz \($0)") } ?? "")
+    }
+
+    /// What to say while this Mac holds the Amiga; nil if it does not.
+    private func ownLeaseText(_ l: LeaseStatus) -> String? {
+        guard l.mine else { return nil }
+        return t("Reserved for this Mac (\(l.you))", "Für diesen Mac reserviert (\(l.you))")
+            + (l.queued > 0 ? t(", \(l.queued) waiting", ", \(l.queued) warten") : "")
     }
 
     private func ramRow(_ label: String, _ ram: (free: Int, used: Double)) -> some View {

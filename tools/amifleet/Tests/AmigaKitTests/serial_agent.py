@@ -4,7 +4,9 @@ it waits for an EXEC it accepts nothing else.
 
     serial_agent.py PORT MODE DIR
 
-MODE: new, old (no PUTRANGE, ABANDON, REBOOT or LEASES), or beside (new, and
+MODE: new, old (no PUTRANGE, ABANDON, REBOOT or LEASES), lease (new, with
+leases that are really kept: AS, CLAIM, RELEASE, and BUSY for the others; the
+command "take NAME" hands the machine to NAME), or beside (new, and
 like amiagent 0.21 it answers PING and BREAK while it waits for an EXEC and keeps other
 requests until then). Uploads land in
 DIR. "sleep N" and "stubborn N" (ignores BREAK) are the only slow commands.
@@ -99,6 +101,49 @@ def reap():
     files.pop(job["out"], None)
     files.pop(job["err"], None)
     job = None
+
+
+lease = {"holder": "", "queue": []}     # mode "lease": who has the machine, who waits
+who = ""                                # the name the connection being served gave
+
+
+def lease_lines():
+    out = f"paused=0\nholder={lease['holder']}\nholder_prio=50\nholder_left=600\nholder_idle=0\nholder_note=\n"
+    out += f"queue={len(lease['queue'])}\n"
+    for n, name in enumerate(lease["queue"]):
+        out += f"q{n + 1}={name} prio=50 waited=0 note=\n"
+    if who:
+        out += f"you={who}\nyour_prio_cap=50\n"
+    return out
+
+
+def leased(code, body):
+    """The lease commands of mode "lease"; None for any other command."""
+    if code == 0x1B:
+        if not who:
+            raise Err("CLAIM needs a client name: send AS first")
+        if lease["holder"] in ("", who):
+            lease["holder"] = who
+            if who in lease["queue"]:
+                lease["queue"].remove(who)
+            return ("state=granted\nhow=granted\nprio=50\nttl=600\n" + lease_lines()).encode()
+        if who not in lease["queue"]:
+            lease["queue"].append(who)
+        return (f"state=queued\npos={lease['queue'].index(who) + 1}\nprio=50\n" + lease_lines()).encode()
+    if code == 0x1C:
+        if lease["holder"] == who:
+            lease["holder"] = lease["queue"].pop(0) if lease["queue"] else ""
+        elif who in lease["queue"]:
+            lease["queue"].remove(who)
+        return b"released\n"
+    if code == 0x1D:
+        return lease_lines().encode()
+    if code == 0x02 and body[2:].startswith(b"take "):       # somebody else takes it: "take NAME"
+        lease["holder"] = body[7:].decode("latin-1")
+        return b"\0\0\0\0"
+    if lease["holder"] and lease["holder"] != who and code not in (0x01, 0x06):
+        raise Err(f"BUSY: {lease['holder']} has this Amiga (prio 50) for 600 more seconds")
+    return None
 
 
 held = []                   # requests that came in while an EXEC was waited for
@@ -219,6 +264,10 @@ def put(body, ranged):
 
 def handle(code, body):
     global job
+    if mode == "lease":
+        reply = leased(code, body)
+        if reply is not None:
+            return reply
     if code == 0x01:
         return b"amiagent 0.21.0"
     if code == 0x02:
@@ -362,9 +411,15 @@ while True:
     while held:
         answer(*held.pop(0))
     s, _ = srv.accept()
+    who = ""
     try:
         head = exact(s, 12)
         body = exact(s, struct.unpack(">I", head[8:])[0])
+        if head[4] == 0x1A and mode != "old":   # AS: the name, then the request itself
+            who = body.decode("latin-1")
+            s.sendall(b"AMI0" + bytes(8))
+            head = exact(s, 12)
+            body = exact(s, struct.unpack(">I", head[8:])[0])
     except (EOFError, OSError):
         s.close()
         continue

@@ -359,21 +359,52 @@ struct BackupView: View {
         }
     }
 
+    /// "1 file" and "3 files", "1 Datei" and "3 Dateien".
+    private func files(_ n: Int) -> String { t(n == 1 ? "1 file" : "\(n) files", n == 1 ? "1 Datei" : "\(n) Dateien") }
+
     private func askRestoreAll(_ plan: RestorePlan, _ state: BackupState) {
         let alert = NSAlert()
         let when = state.manifest.taken.formatted(date: .numeric, time: .shortened)
-        alert.messageText = t("Put \(plan.send.count) files back on \(machine.name)?", "\(plan.send.count) Dateien auf \(machine.name) zurückspielen?")
+        alert.messageText = t("Put \(files(plan.send.count)) back on \(machine.name)?", "\(files(plan.send.count)) auf \(machine.name) zurückspielen?")
         let changed = plan.send.count - plan.missing
-        alert.informativeText = t(
-            "Backup of \(when), \(size(plan.bytes)). \(changed) files on the Amiga differ and are replaced, \(plan.missing) are missing and come back, \(plan.same) are the same and stay. "
-            + (plan.extra.isEmpty ? "" : "\(plan.extra.count) files on the Amiga are not in this backup; they are left alone. ")
-            + "Nothing is deleted on the Amiga.",
-            "Sicherung vom \(when), \(size(plan.bytes)). \(changed) Dateien auf dem Amiga weichen ab und werden ersetzt, \(plan.missing) fehlen und kommen zurück, \(plan.same) sind gleich und bleiben. "
-            + (plan.extra.isEmpty ? "" : "\(plan.extra.count) Dateien auf dem Amiga sind nicht in dieser Sicherung; sie bleiben unberührt. ")
-            + "Auf dem Amiga wird nichts gelöscht.")
+        var text = t("Backup of \(when), \(size(plan.bytes)). ", "Sicherung vom \(when), \(size(plan.bytes)). ")
+        text += t("On the Amiga \(changed) \(changed == 1 ? "differs and is" : "differ and are") replaced, \(plan.missing) \(plan.missing == 1 ? "is missing and comes" : "are missing and come") back, \(plan.same) \(plan.same == 1 ? "is the same and stays" : "are the same and stay"). ",
+                  "Auf dem Amiga \(changed == 1 ? "weicht 1 ab und wird" : "weichen \(changed) ab und werden") ersetzt, \(plan.missing == 1 ? "1 fehlt und kommt" : "\(plan.missing) fehlen und kommen") zurück, \(plan.same == 1 ? "1 ist gleich und bleibt" : "\(plan.same) sind gleich und bleiben"). ")
+        if !plan.extra.isEmpty {
+            let n = plan.extra.count
+            text += t("\(files(n)) on the Amiga \(n == 1 ? "is" : "are") not in this backup and \(n == 1 ? "is" : "are") left alone. ",
+                      "\(files(n)) auf dem Amiga \(n == 1 ? "ist" : "sind") nicht in dieser Sicherung und \(n == 1 ? "bleibt" : "bleiben") unberührt. ")
+        }
+        text += t("Nothing is deleted on the Amiga.", "Auf dem Amiga wird nichts gelöscht.")
         alert.addButton(withTitle: t("Cancel", "Abbrechen"))
-        alert.addButton(withTitle: t("Restore \(plan.send.count) Files", "\(plan.send.count) Dateien wiederherstellen")).hasDestructiveAction = true
-        if alert.runModal() == .alertSecondButtonReturn { model.restoreAll(plan, from: state) }
+        guard !plan.newer.isEmpty else {
+            alert.informativeText = text
+            alert.addButton(withTitle: t("Restore \(files(plan.send.count))", "\(files(plan.send.count)) wiederherstellen")).hasDestructiveAction = true
+            if alert.runModal() == .alertSecondButtonReturn { model.restoreAll(plan, from: state) }
+            return
+        }
+        // Changed on the Amiga since the backup: replacing them loses that work.
+        let n = plan.newer.count
+        let names = plan.newer.prefix(5).joined(separator: ", ") + (n > 5 ? ", …" : "")
+        text += "\n\n" + t(
+            "Careful: \(n == 1 ? "one of them was" : "\(n) of them were") changed on the Amiga after this backup (\(names)). Replacing \(n == 1 ? "it" : "them") brings back the older version.",
+            "Achtung: \(n == 1 ? "Eine davon wurde" : "\(n) davon wurden") auf dem Amiga nach dieser Sicherung geändert (\(names)). Beim Ersetzen kommt die ältere Fassung zurück.")
+        alert.alertStyle = .warning
+        alert.informativeText = text
+        let spared = plan.sparingNewer
+        if !spared.send.isEmpty {
+            alert.addButton(withTitle: t("Restore \(files(spared.send.count)), Keep the Newer", "\(files(spared.send.count)) wiederherstellen, neuere behalten"))
+        }
+        alert.addButton(withTitle: t(n == 1 ? "Replace the Newer One Too" : "Replace the \(n) Newer Too",
+                                     n == 1 ? "Auch die neuere ersetzen" : "Auch die \(n) neueren ersetzen")).hasDestructiveAction = true
+        let answer = alert.runModal()
+        if spared.send.isEmpty {
+            if answer == .alertSecondButtonReturn { model.restoreAll(plan, from: state) }
+        } else if answer == .alertSecondButtonReturn {
+            model.restoreAll(spared, from: state)
+        } else if answer == .alertThirdButtonReturn {
+            model.restoreAll(plan, from: state)
+        }
     }
 
     private func stateRow(_ state: BackupState) -> some View {

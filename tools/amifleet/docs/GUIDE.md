@@ -189,6 +189,15 @@ An **orange light** means the Amiga is there but reserved by another client (an 
 session, say) or paused at its keyboard; the tile says by whom and for how long.
 Shell, screen and files are refused until then (agent 0.17+).
 
+amifleet can take part in this. **Reserve Amiga**, in the Amiga menu and on a tile's
+right-click menu, reserves the machine for this Mac: other programs are then refused
+until you choose **Give Up the Reservation** or quit amifleet. While amifleet is open
+it keeps the reservation by itself. If somebody else holds the Amiga, amifleet queues
+and the tile shows its place; it gets the machine when its turn comes. The name
+amifleet gives is set in the Settings (`amifleet-` and four characters to begin with);
+on the Amiga, `ENV:amiagent.prio` decides by that name which priority is allowed.
+amifleet never takes the Amiga away from somebody who holds it.
+
 Right-click a tile and choose **Restart Amiga…** to reboot it (agent 0.15+). It
 comes back on the board only if amiagent starts at boot.
 
@@ -285,7 +294,9 @@ Pick a state on the left to see what changed against the one before: **Changed**
 bits and its date; a deleted file is taken from the state before. **Restore All…**
 compares the whole state with the Amiga first and tells you how many files are missing
 there, how many differ and how many are the same; after you agree it puts back the
-missing and the differing ones and makes drawers that are gone. It never deletes
+missing and the differing ones and makes drawers that are gone. Files that were
+changed on the Amiga after the backup are named with a warning: you then choose
+whether to keep them and restore the rest, or to replace them too. It never deletes
 anything on the Amiga: a file that is there but not in the backup stays. File comments
 are not backed up, because the agent does not report them.
 

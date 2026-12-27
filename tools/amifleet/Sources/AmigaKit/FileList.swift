@@ -48,7 +48,10 @@ extension AmigaDirEntry {
     /// The date as the Amiga wrote it, "25-Dec-26 21:04:11", read for sorting.
     /// Nil for what DOS prints instead of a date ("Today", "Future") and for
     /// month names of a language not known here.
-    public var when: Date? {
+    public var when: Date? { Self.when(date) }
+
+    /// The same for a date that is not part of an entry.
+    public static func when(_ date: String) -> Date? {
         let parts = date.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == ":" })
         guard parts.count >= 3, let day = Int(parts[0]), let month = Self.months[parts[1].lowercased()],
               let yy = Int(parts[2]) else { return nil }

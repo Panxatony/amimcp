@@ -248,6 +248,20 @@ public struct RestorePlan: Equatable, Sendable {
     /// On the Amiga under the state's drawers but not in the state. Left alone.
     public var extra: [String] = []
     public var bytes = 0
+    /// Those of `send` that were changed on the Amiga after the state was
+    /// taken, or whose date cannot be read: putting them back loses work.
+    public var newer: [String] = []
+    private var sizes: [String: Int] = [:]
+
+    /// The same plan without the files that are newer on the Amiga.
+    public var sparingNewer: RestorePlan {
+        var p = self
+        let spared = Set(newer)
+        p.send.removeAll { spared.contains($0) }
+        p.bytes -= newer.reduce(0) { $0 + (sizes[$1] ?? 0) }
+        p.newer = []
+        return p
+    }
 
     public init(state: BackupManifest, now: [String: BackupManifest.File]) {
         func bits(_ f: BackupManifest.File) -> String { f.protection.filter { $0 != "a" && $0 != "-" } }
@@ -256,14 +270,19 @@ public struct RestorePlan: Equatable, Sendable {
         for (path, file) in state.files {
             if let has = there[path.lowercased()] {
                 if has.size == file.size, has.date == file.date, bits(has) == bits(file) { same += 1; continue }
+                if has.date != file.date {
+                    let theirs = AmigaDirEntry.when(has.date), ours = AmigaDirEntry.when(file.date)
+                    if theirs == nil || ours == nil || theirs! > ours! { newer.append(path) }
+                }
             } else {
                 missing += 1
             }
-            send.append(path); bytes += file.size
+            send.append(path); bytes += file.size; sizes[path] = file.size
         }
         let kept = Set(state.files.keys.map { $0.lowercased() })
         extra = now.keys.filter { !kept.contains($0.lowercased()) }.sorted { $0.lowercased() < $1.lowercased() }
         send.sort { $0.lowercased() < $1.lowercased() }
+        newer.sort { $0.lowercased() < $1.lowercased() }
     }
 }
 

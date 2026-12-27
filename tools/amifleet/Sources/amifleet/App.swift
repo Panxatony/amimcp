@@ -176,6 +176,12 @@ struct FleetCommands: Commands {
                     .disabled(!(online && st?.supports(.reboot) == true))
                 Button(Language.t("Forget certificate…", "Zertifikat vergessen…")) { ask(.forget, m) }
                     .disabled(m?.client.hasPinnedCertificate != true)
+                if let m, fleet.reserving.contains(m.id) {
+                    Button(Language.t("Give Up the Reservation", "Reservierung freigeben")) { fleet.unreserve(m) }
+                } else {
+                    Button(Language.t("Reserve Amiga", "Amiga reservieren")) { if let m { fleet.reserve(m) } }
+                        .disabled(!(online && st?.supports(.leases) == true))
+                }
                 Divider()
                 Button(Language.t("Remove…", "Entfernen…")) { ask(.remove, m) }
             }
@@ -215,6 +221,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: Language.t("Quit", "Beenden")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
+
+    /// What this Mac had reserved is given back, so nobody waits for an app
+    /// that is gone.
+    func applicationWillTerminate(_ notification: Notification) { Reserved.shared.releaseAll() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `swift run` starts us as a bare executable; claim a real UI presence.
