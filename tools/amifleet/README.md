@@ -163,11 +163,23 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
 - `AmigaKit/Language.swift` — English and German, written side by side where they
   are used: `t("Refresh", "Aktualisieren")`. Rare protocol errors stay English.
 - `amifleet/Theme.swift` — the three looks. Views ask the environment's theme for
-  a role (`text`, `card`, `titleBar()`), never for a colour.
+  a role (`text`, `card`), never for a colour, and for fonts and text widths, which
+  grow with the text size (`font()`, `wide()`). `WindowBar` is the bar at the top of a
+  window: a drag bar on a Workbench, the window's toolbar on macOS. `wholeText()`
+  makes a line that may be cut short readable in full.
 - `amifleet/Models.swift` — the `Fleet` store: polling and discovery.
 - `amifleet/{FleetView,DetailView,ScreenView}.swift` — the three window kinds.
   `ScreenView` drops to an AppKit `NSView` to catch raw mouse and key events
   and translate macOS keycodes to Amiga rawkeys.
+
+## Wording of buttons and menu entries
+
+An entry ends in an ellipsis (`…`) when it asks for something more before it acts: a
+name, a file or folder to choose, or a confirmation. That includes everything that
+deletes, replaces or restarts, since each of those asks first. An entry that acts at
+once or only opens a window has none (*Files*, *Copy Path*, *Refresh*). The buttons
+inside a confirmation name the action and have none either (*Delete*, *Replace*).
+A text that reports something still going on may end in one (*Scanning…*).
 
 ## Tests
 

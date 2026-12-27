@@ -88,20 +88,18 @@ struct ArexxView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(name.isEmpty ? t("New script", "Neues Skript") : name).font(theme.font(12)).bold().titleText().lineLimit(1)
-                Spacer()
+            } controls: {
                 Button(t("New", "Neu")) { open("", "") }.themedButton()
                 Button(t("Save…", "Sichern…")) { newName = name; naming = true }
                     .themedButton().keyboardShortcut("s").disabled(isBlank)
                 Button(running ? t("Running…", "Läuft…") : t("Run", "Ausführen")) { run() }
                     .themedButton().keyboardShortcut("r").disabled(running || isBlank)
             }
-            .padding(8)
-            .titleBar()
 
             HStack(spacing: 0) {
-                sidebar.frame(width: 210)
+                sidebar.frame(width: theme.wide(210))
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     PlainTextView(text: $text, editable: true, theme: theme).bevel(sunken: true)
@@ -169,6 +167,7 @@ struct ArexxView: View {
                     Spacer()
                     Button("⟳") { Task { await loadPorts() } }.buttonStyle(.plain).foregroundColor(theme.text)
                         .help(t("Look again", "Neu suchen"))
+                        .accessibilityLabel(t("Look for programs again", "Programme neu suchen"))
                 }
                 .padding(.top, 10)
                 if !portError.isEmpty {

@@ -519,7 +519,10 @@ struct FilesPanel: View {
                 }
                 Button("↑") { model.up() }.disabled(model.path.isEmpty).themedButton()
                     .help(t("To the drawer above (⌘↑)", "Zum Ordner darüber (⌘↑)"))
+                    .accessibilityLabel(t("To the drawer above", "Zum Ordner darüber"))
                 Button("⟳") { model.load() }.themedButton()
+                    .help(t("Read the drawer again", "Ordner neu lesen"))
+                    .accessibilityLabel(t("Read the drawer again", "Ordner neu lesen"))
             }
 
             if width == nil, !model.base.isEmpty { header }
@@ -528,6 +531,7 @@ struct FilesPanel: View {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(model.shown) { e in
                         FileRow(entry: e,
+                                path: FilesModel.join(model.base, e.name),
                                 volume: model.base.isEmpty,
                                 wide: width == nil,
                                 selected: model.selection.contains(e.name),
@@ -552,7 +556,7 @@ struct FilesPanel: View {
 
             BusyNote(host: model.client.host)
             Text(model.status).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.7)).lineLimit(1)
-                .help(model.status)
+                .wholeText(model.status)
         }
         .padding(8)
         .frame(width: width)
@@ -586,6 +590,7 @@ struct FilesPanel: View {
             Button { model.sort.pick(key) } label: {
                 Text(title + (model.sort.key == key ? (model.sort.ascending ? " ▲" : " ▼") : ""))
                     .font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.8))
+                    .lineLimit(1).fixedSize()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(t("Sort by \(title)", "Nach \(title) sortieren"))
@@ -593,8 +598,8 @@ struct FilesPanel: View {
         return HStack(spacing: 6) {
             head("Name", .name).padding(.leading, 22)
             Spacer(minLength: 0)
-            head(t("Size", "Größe"), .size).frame(width: 60, alignment: .trailing)
-            head(t("Date", "Datum"), .date).frame(width: 130, alignment: .leading)
+            head(t("Size", "Größe"), .size).frame(width: theme.wide(60), alignment: .trailing)
+            head(t("Date", "Datum"), .date).frame(width: theme.wide(130), alignment: .leading)
             // The room the three buttons of a row take.
             Group {
                 Button("✎") {}.themedButton()
@@ -643,6 +648,8 @@ private struct FileRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.language) private var t
     let entry: AmigaDirEntry
+    /// Where the entry is on the Amiga, for the clipboard.
+    let path: String
     let volume: Bool
     let wide: Bool
     let selected: Bool
@@ -665,14 +672,16 @@ private struct FileRow: View {
             Text(volume ? "💾" : entry.isDir ? "📁" : entry.isLink ? "🔗" : "📄").font(.system(size: 10))
                 .accessibilityHidden(true)
             Text(entry.name).font(theme.font(10)).foregroundColor(theme.sidebarText).lineLimit(1)
+                .accessibilityLabel((volume ? t("Volume", "Laufwerk") : entry.isDir ? t("Drawer", "Ordner")
+                                     : entry.isLink ? t("Link", "Verknüpfung") : t("File", "Datei")) + " " + entry.name)
             Spacer(minLength: 0)
             if !entry.isDir {
                 Text(byteSize(entry.size)).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.6))
-                    .frame(width: wide ? 60 : nil, alignment: .trailing)
+                    .frame(width: wide ? theme.wide(60) : nil, alignment: .trailing)
             }
             if wide, !volume {
                 Text(entry.date).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.6))
-                    .lineLimit(1).frame(width: 130, alignment: .leading)
+                    .lineLimit(1).frame(width: theme.wide(130), alignment: .leading)
             }
             if !volume, !entry.isDir || wide {
                 // A drawer keeps the room of the two buttons it has no use for,
@@ -707,6 +716,7 @@ private struct FileRow: View {
                         Button(t("Read along", "Mitlesen")) { onFollow() }
                         Button(t("Save to the Mac…", "Auf dem Mac sichern…")) { onSave() }
                         Button(t("Rename…", "Umbenennen…")) { onRename() }
+                        Button(t("Copy Path", "Pfad kopieren")) { copyToClipboard(path) }
                         Divider()
                         Button(t("Delete…", "Löschen…"), role: .destructive) { onDelete() }
                     } else {
@@ -723,6 +733,7 @@ private struct FileRow: View {
                 if count == 1 {
                     Button(t("Open", "Öffnen")) { onOpen() }
                     Button(t("Rename…", "Umbenennen…")) { onRename() }
+                    Button(t("Copy Path", "Pfad kopieren")) { copyToClipboard(path) }
                     Divider()
                     Button(t("Delete empty drawer…", "Leeren Ordner löschen…"), role: .destructive) { onDelete() }
                 } else {
@@ -732,6 +743,14 @@ private struct FileRow: View {
                 }
                 Divider()
                 Button(t("New Drawer…", "Neuer Ordner…")) { onNewDrawer() }
+            }
+        }
+        .ifFile(volume) { view in
+            // With its colon, so that it can be pasted as the start of a path.
+            view.contextMenu {
+                Button(t("Copy Name", "Namen kopieren")) {
+                    copyToClipboard(entry.name.hasSuffix(":") ? entry.name : entry.name + ":")
+                }
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])

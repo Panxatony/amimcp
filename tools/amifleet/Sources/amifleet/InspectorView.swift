@@ -81,7 +81,7 @@ struct InspectorPanel: View {
                     .padding(6).background(theme.section)
             }
         }
-        .frame(width: 300)
+        .frame(width: theme.wide(300))
         .background(theme.background)
         .onAppear { load() }
     }
@@ -238,6 +238,7 @@ struct GadgetRow: View {
                 Button("✎") { text = ""; editing = true }
                     .buttonStyle(.plain).foregroundColor(theme.accent).padding(.horizontal, 6)
                     .help(t("Fill in this field", "Dieses Feld ausfüllen"))
+                    .accessibilityLabel(t("Fill in this field", "Dieses Feld ausfüllen"))
                     .popover(isPresented: $editing) { editor }
             }
         }
@@ -258,7 +259,7 @@ struct GadgetRow: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(gadget.kind).font(theme.font(9))
-                    .foregroundColor(theme.accent).frame(width: 62, alignment: .leading)
+                    .foregroundColor(theme.accent).frame(width: theme.wide(62), alignment: .leading)
                 Text(gadget.display).font(theme.font(11)).foregroundColor(theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 4)

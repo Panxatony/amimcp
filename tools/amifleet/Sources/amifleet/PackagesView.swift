@@ -33,18 +33,16 @@ struct PackagesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(heading)
                     .font(theme.font(12)).bold().titleText()
-                Spacer()
+            } controls: {
                 TextField(t("Filter", "Filtern"), text: $filter).themedField().frame(width: 130)
                     .focused($filtering)
                     .background(Button("") { filtering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
                 Button(t("Check for updates", "Updates prüfen")) { Task { await check() } }.themedButton().disabled(busy || list == nil)
                 Button(busy ? "…" : t("Refresh", "Aktualisieren")) { Task { await load() } }.themedButton().disabled(busy).keyboardShortcut("r")
             }
-            .padding(8)
-            .titleBar()
 
             if loaded, list == nil { missing } else { packages }
 
@@ -103,6 +101,7 @@ struct PackagesView: View {
             Button { toggle(p) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: open.contains(p.id) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 14)
+                        .accessibilityLabel(open.contains(p.id) ? t("Expanded", "Aufgeklappt") : t("Collapsed", "Zugeklappt"))
                     Text(p.id).font(theme.font(11)).lineLimit(1)
                     Spacer(minLength: 4)
                     if let new = updates?[p.id] {

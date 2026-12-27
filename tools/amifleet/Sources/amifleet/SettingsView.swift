@@ -1,4 +1,5 @@
-// SettingsView.swift — the Settings window (⌘,): theme, language, CPU load.
+// SettingsView.swift — the Settings window (⌘,), in sections: appearance,
+// machines, reserving.
 
 import SwiftUI
 import AmigaKit
@@ -9,52 +10,74 @@ struct SettingsView: View {
     @AppStorage(Theme.defaultsKey) private var themeSetting = Theme.standard
     @AppStorage(Language.defaultsKey) private var languageSetting = Language.Setting.system
     @AppStorage(Fleet.loadKey) private var showLoad = true
+    @AppStorage(TextSize.defaultsKey) private var textSize = TextSize.small
     @State private var leaseName = Fleet.leaseName
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                GridRow {
-                    Text(t("Theme", "Theme")).font(theme.font())
-                    Picker("", selection: $themeSetting) {
+        VStack(alignment: .leading, spacing: 14) {
+            section(t("Appearance", "Darstellung")) {
+                LabeledContent(t("Theme", "Theme")) {
+                    Picker(t("Theme", "Theme"), selection: $themeSetting) {
                         ForEach(Theme.allCases) { Text($0.name).tag($0) }
                     }
+                    .labelsHidden()
                 }
-                GridRow {
-                    Text(t("Language", "Sprache")).font(theme.font())
-                    Picker("", selection: $languageSetting) {
+                LabeledContent(t("Text size", "Schriftgröße")) {
+                    Picker(t("Text size", "Schriftgröße"), selection: $textSize) {
+                        ForEach(TextSize.allCases) { Text($0.name(t)).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented)
+                }
+                LabeledContent(t("Language", "Sprache")) {
+                    Picker(t("Language", "Sprache"), selection: $languageSetting) {
                         Text(t("System language", "Systemsprache")).tag(Language.Setting.system)
                         Text("Deutsch").tag(Language.Setting.de)
                         Text("English").tag(Language.Setting.en)
                     }
+                    .labelsHidden()
                     .onChange(of: languageSetting) { $0.apply() }
                 }
+                note(t("macOS's own menu items change language the next time amifleet starts.",
+                       "Die Standardmenüs von macOS wechseln die Sprache beim nächsten Start von amifleet."))
             }
-            .labelsHidden()
-            Toggle(t("Show CPU load", "CPU-Last anzeigen"), isOn: $showLoad)
-                .font(theme.font())
-            Text(t("Needs agent 0.18. While this is on, a small program on the Amiga measures the load. Switched off, it ends after about 15 seconds.",
-                   "Braucht Agent 0.18. Solange das an ist, misst ein kleines Programm auf dem Amiga die Last. Ausgeschaltet endet es nach etwa 15 Sekunden."))
-                .font(theme.font(10)).foregroundColor(theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Text(t("Name when reserving", "Name beim Reservieren")).font(theme.font())
-                TextField("amifleet", text: $leaseName).themedField()
-                    .onChange(of: leaseName) { UserDefaults.standard.set(Leases.clean($0), forKey: Fleet.leaseNameKey) }
+            section(t("Machines", "Rechner")) {
+                Toggle(t("Show CPU load", "CPU-Last anzeigen"), isOn: $showLoad)
+                note(t("Needs agent 0.18. While this is on, a small program on the Amiga measures the load. Switched off, it ends after about 15 seconds.",
+                       "Braucht Agent 0.18. Solange das an ist, misst ein kleines Programm auf dem Amiga die Last. Ausgeschaltet endet es nach etwa 15 Sekunden."))
             }
-            Text(t("Under this name amifleet reserves an Amiga (Amiga menu, agent 0.17+). The Amiga decides by the name which priority it allows. Up to 31 characters, no spaces. A change counts from the next reservation.",
-                   "Unter diesem Namen reserviert amifleet einen Amiga (Menü Amiga, ab Agent 0.17). Der Amiga legt anhand des Namens fest, welche Priorität er zulässt. Höchstens 31 Zeichen, keine Leerzeichen. Eine Änderung gilt ab der nächsten Reservierung."))
-                .font(theme.font(10)).foregroundColor(theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(t("macOS's own menu items change language the next time amifleet starts.",
-                   "Die Standardmenüs von macOS wechseln die Sprache beim nächsten Start von amifleet."))
-                .font(theme.font(10)).foregroundColor(theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            section(t("Reserving", "Reservieren")) {
+                LabeledContent(t("Name", "Name")) {
+                    TextField("amifleet", text: $leaseName).themedField()
+                        .accessibilityLabel(t("Name when reserving", "Name beim Reservieren"))
+                        .onChange(of: leaseName) { UserDefaults.standard.set(Leases.clean($0), forKey: Fleet.leaseNameKey) }
+                }
+                note(t("Under this name amifleet reserves an Amiga (Amiga menu, agent 0.17+). The Amiga decides by the name which priority it allows. Up to 31 characters, no spaces. A change counts from the next reservation.",
+                       "Unter diesem Namen reserviert amifleet einen Amiga (Menü Amiga, ab Agent 0.17). Der Amiga legt anhand des Namens fest, welche Priorität er zulässt. Höchstens 31 Zeichen, keine Leerzeichen. Eine Änderung gilt ab der nächsten Reservierung."))
+            }
         }
+        .font(theme.font())
         .foregroundColor(theme.text)
         .padding(20)
-        .frame(width: 380)
+        .frame(width: theme.wide(420))
         .background(theme.background)
         .navigationTitle(t("Settings", "Einstellungen"))
+    }
+
+    /// A headed group of settings, in a box of its own.
+    private func section<Rows: View>(_ title: String, @ViewBuilder _ rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(theme.font(11)).bold().foregroundColor(theme.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 10) { rows() }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.card)
+                .bevel()
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(theme.font(10)).foregroundColor(theme.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

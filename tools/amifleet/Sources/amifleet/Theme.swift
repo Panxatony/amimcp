@@ -101,12 +101,64 @@ enum Theme: String, CaseIterable, Identifiable {
     }
 }
 
+// ---- text size ----------------------------------------------------------
+
+/// How large amifleet writes. Nothing is set smaller than 10 points.
+enum TextSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+
+    static let defaultsKey = "amifleet.textSize"
+    static var saved: TextSize {
+        UserDefaults.standard.string(forKey: defaultsKey).flatMap(TextSize.init) ?? .small
+    }
+
+    var id: String { rawValue }
+    var factor: CGFloat {
+        switch self {
+        case .small: return 1
+        case .medium: return 1.15
+        case .large: return 1.3
+        }
+    }
+    func name(_ t: Language) -> String {
+        switch self {
+        case .small: return t("Small", "Klein")
+        case .medium: return t("Medium", "Mittel")
+        case .large: return t("Large", "Groß")
+        }
+    }
+    /// A size a view asks for, as it is set.
+    func points(_ size: CGFloat) -> CGFloat { (max(size, 10) * factor).rounded() }
+}
+
+/// What the views get from the environment: the theme, and how large to write.
+/// Everything a `Theme` has can be asked of it.
+@dynamicMemberLookup
+struct Look: Equatable {
+    var kind = Theme.standard
+    var size = TextSize.small
+
+    subscript<T>(dynamicMember path: KeyPath<Theme, T>) -> T { kind[keyPath: path] }
+
+    func font(_ size: CGFloat = 12) -> Font { kind.font(self.size.points(size)) }
+    func mono(_ size: CGFloat = 12) -> Font { kind.mono(self.size.points(size)) }
+    /// The same size for AppKit's text views.
+    func points(_ size: CGFloat = 12) -> CGFloat { self.size.points(size) }
+    /// A width that holds text, grown with the text.
+    func wide(_ width: CGFloat) -> CGFloat { (width * size.factor).rounded() }
+    func gauge(_ part: Double) -> Color { kind.gauge(part) }
+    func inset(_ lightness: Double) -> Color { kind.inset(lightness) }
+
+    static func == (look: Look, theme: Theme) -> Bool { look.kind == theme }
+    static func != (look: Look, theme: Theme) -> Bool { look.kind != theme }
+}
+
 // ---- getting the theme into the views ------------------------------------
 
-private struct ThemeKey: EnvironmentKey { static let defaultValue = Theme.standard }
+private struct ThemeKey: EnvironmentKey { static let defaultValue = Look() }
 
 extension EnvironmentValues {
-    var theme: Theme {
+    var theme: Look {
         get { self[ThemeKey.self] }
         set { self[ThemeKey.self] = newValue }
     }
@@ -126,8 +178,9 @@ extension EnvironmentValues {
 private struct ThemedWindow: ViewModifier {
     @AppStorage(Theme.defaultsKey) private var theme = Theme.standard
     @AppStorage(Language.defaultsKey) private var language = Language.Setting.system
+    @AppStorage(TextSize.defaultsKey) private var textSize = TextSize.small
     func body(content: Content) -> some View {
-        content.environment(\.theme, theme)
+        content.environment(\.theme, Look(kind: theme, size: textSize))
             .environment(\.language, language.language)
             .onAppear { NSApp.appearance = theme.appearance }
             .onChange(of: theme) { NSApp.appearance = $0.appearance }
@@ -160,7 +213,7 @@ private struct TitleBar: ViewModifier {
         // on it (checkboxes, segments) need their light variant.
         .environment(\.colorScheme, theme == .workbench12 ? .light : colorScheme)
         .background {
-            switch theme {
+            switch theme.kind {
             case .workbench12:
                 // The 1.x drag bar: white, with two blue stripes behind the title.
                 Theme.WB1.white.overlay {
@@ -172,6 +225,94 @@ private struct TitleBar: ViewModifier {
                 }
             case .workbench3: active ? Theme.WB3.blue : Theme.WB3.darkGray
             case .macOS: Rectangle().fill(.bar)
+            }
+        }
+    }
+}
+
+/// The bar at the top of a window: what it is about on the left, its controls
+/// on the right. A Workbench draws it as a drag bar inside the window; on
+/// macOS both go into the window's own toolbar.
+struct WindowBar<Lead: View, Controls: View>: View {
+    @Environment(\.theme) private var theme
+    private let active: Bool
+    private let subtitle: String?
+    private let lead: Lead
+    private let controls: Controls
+
+    /// With a `subtitle`, a window with many controls saves room on macOS: its
+    /// toolbar keeps the window's own title, with the subtitle below it, and
+    /// leaves the lead out.
+    init(active: Bool = true, subtitle: String? = nil,
+         @ViewBuilder _ lead: () -> Lead, @ViewBuilder controls: () -> Controls) {
+        self.active = active
+        self.subtitle = subtitle
+        self.lead = lead()
+        self.controls = controls()
+    }
+
+    var body: some View {
+        if theme == .macOS, let subtitle {
+            Color.clear.frame(height: 0)
+                .toolbar { ToolbarItemGroup(placement: .primaryAction) { controls } }
+                .navigationSubtitle(subtitle)
+        } else if theme == .macOS {
+            Color.clear.frame(height: 0)
+                .toolbar {
+                    ToolbarItem(placement: .navigation) { HStack(spacing: 8) { lead } }
+                    // Without the window's title between them, the controls
+                    // would follow the lead at once: push them to the right.
+                    #if compiler(>=6.2)
+                    if #available(macOS 26, *) { ToolbarSpacer(.flexible) }
+                    #endif
+                    ToolbarItemGroup(placement: .primaryAction) { controls }
+                }
+                .modifier(NoWindowTitle())
+        } else {
+            HStack(spacing: 8) { HStack(spacing: 8) { lead }.lineLimit(1); Spacer(minLength: 0); controls }
+                .padding(8)
+                .titleBar(active: active)
+        }
+    }
+}
+
+/// Takes the window's title out of the toolbar: by SwiftUI's own means where
+/// it has them (macOS 15), by hand before that.
+private struct NoWindowTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content.background(WindowTitleHider())
+        }
+    }
+}
+
+/// The toolbar already says what the window is about: no second title beside
+/// it. The title stays for the Window menu.
+private struct WindowTitleHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            guard let window else { return }
+            window.titleVisibility = .hidden
+            // SwiftUI shows the title again whenever it sets one: hide it each time.
+            watch = window.observe(\.titleVisibility) { window, _ in
+                if window.titleVisibility != .hidden {
+                    DispatchQueue.main.async { window.titleVisibility = .hidden }
+                }
+            }
+            DispatchQueue.main.async { window.titleVisibility = .hidden }
+        }
+        /// Leaving, when the theme changes to a Workbench: the title comes back.
+        override func viewWillMove(toWindow new: NSWindow?) {
+            if new == nil {
+                watch = nil
+                window?.titleVisibility = .visible
             }
         }
     }
@@ -202,7 +343,7 @@ private struct Bevel: ViewModifier {
         content
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
-                switch theme {
+                switch theme.kind {
                 case .workbench12: Rectangle().strokeBorder(Theme.WB1.white, lineWidth: 2)
                 case .workbench3: Emboss(sunken: sunken)
                 case .macOS:
@@ -243,6 +384,8 @@ private struct WorkbenchButtonStyle: ButtonStyle {
         let inverted = theme == .workbench12 && configuration.isPressed
         configuration.label
             .font(theme.font())
+            // A button keeps its words on one line; what is beside it gives way.
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             .foregroundColor(inverted ? Theme.WB1.black : theme.text)
             .opacity(isEnabled ? 1 : 0.45)
             .padding(.horizontal, 10).padding(.vertical, 4)
@@ -284,7 +427,46 @@ private struct ThemedField: ViewModifier {
     }
 }
 
+/// Puts a text on the Mac's clipboard.
+func copyToClipboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
+
+/// For a message that the layout may cut short: the whole of it as a tooltip,
+/// and on a click in a small sheet where it can be selected and copied.
+private struct WholeText: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    let text: String
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .help(text)
+            .contentShape(Rectangle())
+            .onTapGesture { if !text.isEmpty { shown = true } }
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ScrollView {
+                        Text(text).font(theme.mono(11)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 240)
+                    Button(t("Copy", "Kopieren")) {
+                        copyToClipboard(text)
+                        shown = false
+                    }
+                }
+                .padding(12).frame(width: theme.wide(380))
+            }
+            .accessibilityLabel(text)
+    }
+}
+
 extension View {
+    /// The whole text behind a line that may be cut short.
+    func wholeText(_ text: String) -> some View { modifier(WholeText(text: text)) }
     func themedField() -> some View { modifier(ThemedField()) }
     func themedWindow() -> some View { modifier(ThemedWindow()) }
     func titleBar(active: Bool = true) -> some View { modifier(TitleBar(active: active)) }

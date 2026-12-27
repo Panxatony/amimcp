@@ -17,25 +17,23 @@ struct FleetView: View {
     @State private var forgetting: Machine?       // confirming "Forget certificate"
     @State private var removing: Machine?         // confirming "Remove"
 
-    private let columns = [GridItem(.adaptive(minimum: 340), spacing: 12)]
+    private var columns: [GridItem] { [GridItem(.adaptive(minimum: theme.wide(340)), spacing: 12)] }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text("amifleet").font(theme.font(13)).titleText().bold()
                 Text(t("\(fleet.machines.count) machine\(fleet.machines.count == 1 ? "" : "s"), \(onlineCount) online",
                        "\(fleet.machines.count) Rechner, \(onlineCount) online"))
                     .font(theme.font(11)).titleText(secondary: true)
-                Spacer()
-                Button(fleet.scanning ? t("Scanning…", "Suche läuft…") : t("Scan LAN", "LAN durchsuchen")) { scanSheet = true }
+            } controls: {
+                Button(fleet.scanning ? t("Scanning…", "Suche läuft…") : t("Scan LAN…", "LAN durchsuchen…")) { scanSheet = true }
                     .themedButton().disabled(fleet.scanning)
                 Button(t("Add…", "Hinzufügen…")) { addingNew = true }.themedButton()
                     .help(t("Add a machine (⌘N)", "Rechner hinzufügen (⌘N)"))
                 Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow() }.themedButton()
                     .keyboardShortcut("r").help(t("Ask every machine now (⌘R)", "Alle Rechner jetzt abfragen (⌘R)"))
             }
-            .padding(8)
-            .titleBar()
 
             if let problem = fleet.storageProblem {
                 Text("Tokens: \(problem)").font(theme.font(11)).foregroundColor(.black)
@@ -70,6 +68,11 @@ struct FleetView: View {
                                     Button(t("Packages", "Pakete")) { openWindow(id: "packages", value: m.id) }
                                     Button("VNC") { openWindow(id: "vnc", value: m.id) }
                                     Button("ARexx") { openWindow(id: "arexx", value: m.id) }
+                                    Divider()
+                                    Button(t("Copy Values", "Werte kopieren")) {
+                                        copyToClipboard(fleet.status[m.id, default: MachineStatus()].summary(of: m, t))
+                                    }
+                                    Button(t("Copy Address", "Adresse kopieren")) { copyToClipboard(m.host) }
                                     Divider()
                                     Button(t("Edit…", "Bearbeiten…")) { editing = m }
                                     if let st = fleet.status[m.id], st.online, st.supports(.reboot) {
@@ -196,7 +199,7 @@ struct EmptyFleetView: View {
     var body: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "desktopcomputer").font(.system(size: 48))
+            Image(systemName: "desktopcomputer").font(.system(size: 48)).accessibilityHidden(true)
                 .foregroundColor(theme.accent)
             Text(t("No machines yet", "Noch keine Rechner")).font(theme.font(15)).bold()
             Text(t("""
@@ -213,7 +216,7 @@ struct EmptyFleetView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 // Fixed, not maxWidth: the window's minimum height is measured at
                 // the narrowest width, where this would wrap to one letter a line.
-                .frame(width: 380)
+                .frame(width: theme.wide(380))
             HStack(spacing: 10) {
                 Button(scanning ? t("Scanning…", "Suche läuft…") : t("Scan my network", "Netzwerk durchsuchen")) { scan() }
                     .themedButton().disabled(scanning)
@@ -237,15 +240,18 @@ struct MachineTile: View {
         VStack(spacing: 0) {
             // title strip, like a WB window drag bar
             HStack(spacing: 6) {
-                Circle().fill(!status.online ? .red : status.lease?.blocksUs == true ? .orange : .green)
-                    .frame(width: 9, height: 9)
-                    .overlay(Circle().stroke(theme.outline, lineWidth: 0.5))
+                StateMark(state: state)
                 Text(machine.name).font(theme.font(12)).bold().titleText()
                 Text(machine.host).font(theme.font(10)).titleText(secondary: true)
+                // In words too: the colour alone tells nothing to who cannot see it.
+                if let word = state.word(t) {
+                    Text(word).font(theme.font(10)).bold().titleText(secondary: true)
+                }
                 Spacer()
                 if status.online, let tls = status.encrypted {
                     Image(systemName: tls ? "lock.fill" : "lock.open")
                         .font(.system(size: 9)).titleText(secondary: true)
+                        .accessibilityLabel(tls ? t("Encrypted", "Verschlüsselt") : t("Not encrypted", "Nicht verschlüsselt"))
                         .help(tls ? t("Encrypted (TLS, pinned certificate)", "Verschlüsselt (TLS, bekanntes Zertifikat)")
                                   : t("Not encrypted — token and data travel in cleartext", "Nicht verschlüsselt: Token und Daten gehen im Klartext übers Netz"))
                 }
@@ -258,7 +264,7 @@ struct MachineTile: View {
 
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "desktopcomputer")
-                    .font(.system(size: 34))
+                    .font(.system(size: 34)).accessibilityHidden(true)
                     .foregroundColor(status.online ? theme.accent : theme.disabled)
                     .frame(width: 52, height: 52)
                     .background(theme.inset(0.35))
@@ -277,7 +283,7 @@ struct MachineTile: View {
                     if status.online, let load = status.load {
                         HStack(spacing: 6) {
                             Text(t("Load", "Last")).font(theme.font(11)).foregroundColor(theme.secondaryText)
-                                .frame(width: 44, alignment: .leading)
+                                .frame(width: theme.wide(44), alignment: .leading)
                             LoadCurve(history: status.loads).frame(width: 90, height: 18)
                             Text(load.percent.map { "\($0) %" } ?? "…").font(theme.font(11)).foregroundColor(theme.text)
                         }
@@ -285,17 +291,18 @@ struct MachineTile: View {
                     if status.online, let lease = status.lease, lease.blocksUs {
                         Text(leaseText(lease)).font(theme.font(10)).foregroundColor(theme.error)
                             .lineLimit(2)
-                            .help(t("Shell, screen and files are refused until then.",
+                            .wholeText(leaseText(lease) + "\n" + t("Shell, screen and files are refused until then.",
                                     "Shell, Bildschirm und Dateien sind bis dahin gesperrt."))
                     }
                     if status.online, let lease = status.lease, !lease.blocksUs, let ours = ownLeaseText(lease) {
                         Text(ours).font(theme.font(10)).foregroundColor(theme.accent).lineLimit(2)
-                            .help(t("Other programs are refused meanwhile. Give it up in the Amiga menu.",
+                            .wholeText(ours + "\n" + t("Other programs are refused meanwhile. Give it up in the Amiga menu.",
                                     "Andere Programme werden so lange abgewiesen. Freigeben im Menü Amiga."))
                     }
                     if let why = fleet.leaseTrouble[machine.id] {
                         Text(t("Not reserved: \(why)", "Nicht reserviert: \(why)")).font(theme.font(10))
                             .foregroundColor(theme.error).lineLimit(2)
+                            .wholeText(t("Not reserved: \(why)", "Nicht reserviert: \(why)"))
                     }
                     if status.online { BusyNote(host: machine.host) }
                     if status.crashUnseen, let last = status.last {
@@ -308,7 +315,7 @@ struct MachineTile: View {
                     }
                     if !status.online, let err = status.lastError {
                         Text(err).font(theme.font(10)).foregroundColor(theme.error)
-                            .lineLimit(2)
+                            .lineLimit(2).wholeText(err)
                     }
                 }
                 Spacer(minLength: 0)
@@ -344,6 +351,10 @@ struct MachineTile: View {
         return t("Alert \(alert ?? "")", "Alert \(alert ?? "")")
     }
 
+    private var state: MachineState {
+        !status.online ? .off : status.lease?.paused == true ? .paused : status.lease?.blocksUs == true ? .taken : .on
+    }
+
     private func leaseText(_ l: LeaseStatus) -> String {
         if l.paused { return t("Paused at the Amiga", "Am Amiga pausiert") }
         let left = l.secondsLeft >= 60 ? "\(l.secondsLeft / 60) min" : "\(l.secondsLeft) s"
@@ -362,7 +373,7 @@ struct MachineTile: View {
     private func ramRow(_ label: String, _ ram: (free: Int, used: Double)) -> some View {
         HStack(spacing: 6) {
             Text(label).font(theme.font(11)).foregroundColor(theme.secondaryText)
-                .frame(width: 44, alignment: .leading)
+                .frame(width: theme.wide(44), alignment: .leading)
             FillBar(part: ram.used).frame(width: 90)
             Text(t("\(MachineStatus.ramSize(ram.free)) free", "\(MachineStatus.ramSize(ram.free)) frei"))
                 .font(theme.font(11)).foregroundColor(theme.text).lineLimit(1)
@@ -372,7 +383,7 @@ struct MachineTile: View {
     private func row(_ label: String, _ value: String) -> some View {
         HStack(spacing: 6) {
             Text(label).font(theme.font(11)).foregroundColor(theme.secondaryText)
-                .frame(width: 44, alignment: .leading)
+                .frame(width: theme.wide(44), alignment: .leading)
             Text(value).font(theme.font(11)).foregroundColor(theme.text)
                 .lineLimit(1).truncationMode(.middle)
         }
@@ -428,7 +439,7 @@ struct MachineSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 400)
+        .frame(width: theme.wide(400))
         .background(theme.background)
     }
 }
@@ -467,7 +478,7 @@ struct ScanSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 420)
+        .frame(width: theme.wide(420))
         .background(theme.background)
     }
 }
@@ -543,4 +554,71 @@ struct FillBar: View {
         .accessibilityLabel(t("\(percent) % in use", "\(percent) % belegt"))
     }
     private var percent: Int { Int((part * 100).rounded()) }
+}
+
+/// What the light on a tile says.
+enum MachineState {
+    case on, off, taken, paused
+
+    /// The word beside the name; nothing while all is well.
+    func word(_ t: Language) -> String? {
+        switch self {
+        case .on: return nil
+        case .off: return t("off", "aus")
+        case .taken: return t("in use", "belegt")
+        case .paused: return t("paused", "pausiert")
+        }
+    }
+
+    /// For VoiceOver, where "on" has to be said as well.
+    func spoken(_ t: Language) -> String { word(t) ?? t("on", "an") }
+}
+
+/// The light: a colour and a shape of its own for each state, so that it
+/// reads without colour too.
+struct StateMark: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    let state: MachineState
+
+    var body: some View {
+        Group {
+            switch state {
+            case .on: Circle().fill(.green).overlay(Circle().stroke(theme.outline, lineWidth: 0.5))
+            case .off: Circle().stroke(.red, lineWidth: 2).padding(1)
+            case .taken: Rectangle().fill(.orange).overlay(Rectangle().stroke(theme.outline, lineWidth: 0.5))
+            case .paused:
+                HStack(spacing: 2) { Rectangle().fill(.orange); Rectangle().fill(.orange) }
+            }
+        }
+        .frame(width: 9, height: 9)
+        .accessibilityElement()
+        .accessibilityLabel(t("State", "Zustand"))
+        .accessibilityValue(state.spoken(t))
+    }
+}
+
+extension MachineStatus {
+    /// What the tile shows, as lines of text for the clipboard.
+    func summary(of machine: Machine, _ t: Language) -> String {
+        var lines = ["\(machine.name) (\(machine.host))"]
+        guard online else {
+            lines.append(t("off", "aus") + (lastError.map { ": " + $0 } ?? ""))
+            return lines.joined(separator: "\n")
+        }
+        lines.append("Agent: \(agent)")
+        lines.append("CPU: \(cpu)  KS \(kickstart)")
+        if let chip = ram(memory?.chip, "chipram_free") {
+            lines.append("Chip: " + t("\(Self.ramSize(chip.free)) free", "\(Self.ramSize(chip.free)) frei"))
+            if let fast = ram(memory?.fast, "fastram_free") {
+                lines.append("Fast: " + t("\(Self.ramSize(fast.free)) free", "\(Self.ramSize(fast.free)) frei"))
+            }
+        } else {
+            lines.append("RAM: " + ramLine())
+        }
+        if let up = uptime { lines.append("Uptime: " + AmigaLoad.duration(up)) }
+        if let percent = load?.percent { lines.append(t("Load", "Last") + ": \(percent) %") }
+        if let ms = latencyMs { lines.append(t("Answer", "Antwort") + ": \(ms) ms") }
+        return lines.joined(separator: "\n")
+    }
 }

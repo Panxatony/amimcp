@@ -107,6 +107,7 @@ struct ShellView: View {
                     let s = max(0, Int(now.date.timeIntervalSince(job.started)))
                     Text(t("Still running (\(s) s): \(job.command)", "Läuft noch (\(s) s): \(job.command)"))
                         .font(theme.font(11)).lineLimit(1).truncationMode(.middle)
+                        .wholeText(job.command)
                 }
                 if !jobNote.isEmpty {
                     Text(jobNote).font(theme.font(10)).foregroundColor(theme.secondaryText)
@@ -137,6 +138,7 @@ struct ShellView: View {
                     let s = max(0, Int(now.date.timeIntervalSince(since)))
                     Text(t("Running (\(s) s): \(cmd)", "Läuft (\(s) s): \(cmd)"))
                         .font(theme.font(11)).lineLimit(1).truncationMode(.middle)
+                        .wholeText(cmd)
                 }
                 if !awaitedNote.isEmpty {
                     Text(awaitedNote).font(theme.font(10)).foregroundColor(theme.secondaryText)

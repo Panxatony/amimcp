@@ -28,11 +28,11 @@ struct DetailView: View {
     private var status: MachineStatus { fleet.status[machine.id] ?? MachineStatus() }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        WindowBar(active: status.online) {
             Circle().fill(status.online ? .green : .red).frame(width: 9, height: 9)
             Text("\(machine.name)  ·  \(status.agent)").font(theme.font(12)).bold()
                 .titleText()
-            Spacer()
+        } controls: {
             Button("ARexx") { openWindow(id: "arexx", value: machine.id) }
                 .themedButton().disabled(!status.online)
                 .help(t("Control programs by script", "Programme per Skript steuern"))
@@ -41,8 +41,6 @@ struct DetailView: View {
                 .help(t("Running tasks and their priorities", "Laufende Tasks und ihre Prioritäten"))
             Button(t("Refresh", "Aktualisieren")) { fleet.refreshNow(); Task { await loadDrives() } }.themedButton().keyboardShortcut("r")
         }
-        .padding(8)
-        .titleBar(active: status.online)
     }
 
     private var report: some View {

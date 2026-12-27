@@ -22,15 +22,13 @@ struct BootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(t("Boot sequence", "Boot-Ablauf")).font(theme.font(12)).bold().titleText()
-                Spacer()
+            } controls: {
                 Button(t("Expand all", "Alles aufklappen")) { closed = [] }.themedButton().disabled(closed.isEmpty)
                 Button(t("Collapse all", "Alles zuklappen")) { closed = Set(parents) }.themedButton().disabled(parents.isEmpty)
                 Button(t("Read again", "Neu lesen")) { Task { await load() } }.themedButton().disabled(busy).keyboardShortcut("r")
             }
-            .padding(8)
-            .titleBar()
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -71,7 +69,7 @@ struct BootView: View {
         let s = r.step
         return HStack(spacing: 6) {
             Text(s.line > 0 ? "\(s.line)" : "").font(theme.mono(9)).foregroundColor(theme.secondaryText)
-                .frame(width: 30, alignment: .trailing)
+                .frame(width: theme.wide(30), alignment: .trailing)
             Button { if closed.remove(s.id) == nil { closed.insert(s.id) } } label: {
                 Image(systemName: closed.contains(s.id) ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .bold))
                     .frame(width: 14, height: 14).contentShape(Rectangle())
@@ -80,6 +78,7 @@ struct BootView: View {
             .opacity(s.children.isEmpty ? 0 : 1).disabled(s.children.isEmpty)
             .accessibilityLabel(closed.contains(s.id) ? t("Expand", "Aufklappen") : t("Collapse", "Zuklappen"))
             Image(systemName: symbol(s.kind)).font(.system(size: 10)).foregroundColor(theme.accent).frame(width: 14)
+                .accessibilityHidden(true)
             Text(s.text).font(theme.mono(11)).bold(s.kind == .script)
                 .foregroundColor(s.kind == .condition || s.kind == .flow ? theme.secondaryText : theme.text)
                 .lineLimit(1).truncationMode(.tail).help(s.text)
@@ -93,6 +92,8 @@ struct BootView: View {
         .onTapGesture(count: 2) { if let f = editable(s).first { edit(f) } }
         .contextMenu {
             ForEach(editable(s), id: \.self) { f in Button(t("Edit \(f)", "\(f) bearbeiten")) { edit(f) } }
+            Button(t("Copy Line", "Zeile kopieren")) { copyToClipboard(s.text) }
+            ForEach(editable(s), id: \.self) { f in Button(t("Copy Path \(f)", "Pfad \(f) kopieren")) { copyToClipboard(f) } }
         }
     }
 

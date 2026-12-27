@@ -95,10 +95,10 @@ struct TextEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(model.path + (model.dirty ? " •" : "")).font(theme.font(12)).bold().titleText()
                     .lineLimit(1).truncationMode(.head)
-                Spacer()
+            } controls: {
                 Button(t("Reload", "Neu laden")) {
                     if model.dirty { confirmReload = true } else { Task { await model.load() } }
                 }
@@ -107,8 +107,6 @@ struct TextEditorView: View {
                     .themedButton().keyboardShortcut("s")
                     .disabled(model.busy || model.file == nil || !(model.dirty || model.file?.isNew == true))
             }
-            .padding(8)
-            .titleBar()
 
             PlainTextView(text: $model.text, editable: model.file != nil, theme: theme)
                 .bevel(sunken: true)
@@ -147,7 +145,7 @@ struct TextEditorView: View {
 struct PlainTextView: NSViewRepresentable {
     @Binding var text: String
     let editable: Bool
-    let theme: Theme
+    let theme: Look
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
@@ -189,7 +187,7 @@ struct PlainTextView: NSViewRepresentable {
             view.undoManager?.removeAllActions(withTarget: view.textStorage as Any)
         }
         view.isEditable = editable
-        view.font = .monospacedSystemFont(ofSize: 12, weight: theme == .macOS ? .regular : .medium)
+        view.font = .monospacedSystemFont(ofSize: theme.points(12), weight: theme == .macOS ? .regular : .medium)
         view.textColor = NSColor(theme.text)
         view.insertionPointColor = NSColor(theme.text)
         let back = NSColor(theme.inset(0.7))

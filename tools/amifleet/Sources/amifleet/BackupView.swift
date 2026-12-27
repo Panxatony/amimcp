@@ -274,40 +274,38 @@ struct BackupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(t("Backup", "Sicherung")).font(theme.font(12)).bold().titleText()
-                Spacer()
+            } controls: {
                 if model.running {
                     Button(t("Cancel", "Abbrechen")) { model.cancel() }.themedButton()
                 } else {
                     Button(t("Back up now", "Jetzt sichern")) { model.start() }.themedButton().disabled(!online)
                 }
             }
-            .padding(8)
-            .titleBar()
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text(t("Drawers", "Ordner")).frame(width: 60, alignment: .leading)
+                    Text(t("Drawers", "Ordner")).frame(width: theme.wide(60), alignment: .leading)
                     TextField("S:, DEVS:, ENVARC:", text: $model.roots).themedField().disabled(model.running)
                         .help(t("Volumes, assigns or drawers, separated by commas. Everything below them is backed up.",
                                 "Laufwerke, Zuweisungen oder Ordner, durch Kommas getrennt. Gesichert wird alles darunter."))
                 }
                 HStack(spacing: 8) {
-                    Text(t("To", "Nach")).frame(width: 60, alignment: .leading)
+                    Text(t("To", "Nach")).frame(width: theme.wide(60), alignment: .leading)
                     Text(model.folder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Spacer(minLength: 4)
                     Button(t("Choose…", "Wählen…")) { chooseFolder() }.themedButton().disabled(model.running)
                     Button(t("Show in Finder", "Im Finder zeigen")) { reveal(model.chosen?.url ?? model.folder) }.themedButton()
                 }
                 HStack(spacing: 8) {
-                    Text(t("Schedule", "Zeitplan")).frame(width: 60, alignment: .leading)
+                    Text(t("Schedule", "Zeitplan")).frame(width: theme.wide(60), alignment: .leading)
                     Picker("", selection: $model.schedule) {
                         Text(t("Off", "Aus")).tag(BackupSchedule.off)
                         Text(t("Daily", "Täglich")).tag(BackupSchedule.daily)
                         Text(t("Weekly", "Wöchentlich")).tag(BackupSchedule.weekly)
                     }
-                    .labelsHidden().pickerStyle(.segmented).frame(width: 260)
+                    .labelsHidden().pickerStyle(.segmented).frame(width: theme.wide(260))
                     .help(t("Backs up by itself when the time has come, while amifleet is open and the Amiga is on. A run in which nothing changed keeps no new state.",
                             "Sichert von selbst, sobald es Zeit ist, solange amifleet offen und der Amiga an ist. Ein Lauf ohne Änderungen legt keinen neuen Stand an."))
                     if model.schedule != .off {
@@ -317,7 +315,7 @@ struct BackupView: View {
                 }
                 if !model.status.isEmpty {
                     Text(model.status).foregroundColor(model.failed ? theme.error : theme.secondaryText)
-                        .lineLimit(2).truncationMode(.middle)
+                        .lineLimit(2).truncationMode(.middle).wholeText(model.status)
                 }
             }
             .font(theme.font(11)).foregroundColor(theme.text)
@@ -333,7 +331,7 @@ struct BackupView: View {
                     }
                     .padding(4)
                 }
-                .frame(width: 230)
+                .frame(width: theme.wide(230))
                 .background(theme.inset(0.4)).bevel(sunken: true)
 
                 ScrollView {

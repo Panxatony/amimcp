@@ -185,8 +185,11 @@ If a broken Startup-Sequence keeps the Amiga from booting: hold both mouse
 buttons at power-on, choose **Boot With No Startup-Sequence**, then type
 `Copy S:Startup-Sequence.amifleet S:Startup-Sequence`.
 
-An **orange light** means the Amiga is there but reserved by another client (an AI
-session, say) or paused at its keyboard; the tile says by whom and for how long.
+The light on a tile has a shape and a word of its own for each state, so that it
+reads without colour: a green dot for an Amiga that answers, a red ring and *off* for
+one that does not, an orange square and *in use* for one that another client holds,
+two orange bars and *paused* for one paused at its keyboard. For the last two
+the tile says by whom and for how long.
 Shell, screen and files are refused until then (agent 0.17+).
 
 amifleet can take part in this. **Reserve Amiga**, in the Amiga menu and on a tile's
@@ -201,14 +204,30 @@ amifleet never takes the Amiga away from somebody who holds it.
 Right-click a tile and choose **Restart Amiga…** to reboot it (agent 0.15+). It
 comes back on the board only if amiagent starts at boot.
 
-**Settings** (⌘,) holds three choices, all applied at once and remembered:
+**Settings** (⌘,) are in three sections, all applied at once and remembered:
 
-- **Theme** — *Workbench 1.2*, *Workbench 3* (the default) or *macOS*, which
-  follows your light/dark setting. Also in the menu bar under **View → Theme**.
-- **Language** — German or English; by default amifleet follows the system
-  language. macOS's own menu items follow at the next launch.
-- **Show CPU load** — on by default. Off, amifleet no longer asks for it, and the
-  measuring program on the Amiga ends after about 15 seconds. The uptime stays.
+- **Appearance**
+  - **Theme** — *Workbench 1.2*, *Workbench 3* (the default) or *macOS*, which
+    follows your light/dark setting. Also in the menu bar under **View → Theme**.
+    In the macOS theme the controls of each window sit in the window's own toolbar;
+    on a Workbench they sit in a drag bar inside the window.
+  - **Text size** — *Small* (the default), *Medium* or *Large*. Nothing is set
+    smaller than 10 points.
+  - **Language** — German or English; by default amifleet follows the system
+    language. macOS's own menu items follow at the next launch.
+- **Machines** — **Show CPU load**, on by default. Off, amifleet no longer asks for
+  it, and the measuring program on the Amiga ends after about 15 seconds. The uptime
+  stays.
+- **Reserving** — the name under which amifleet reserves an Amiga.
+
+**Reading and copying.** A message that does not fit its line (on a tile, in a status
+line) shows in full as a tooltip; a click on it opens it in a small sheet where it can
+be selected and copied. The right-click menu of a tile has **Copy Values** and
+**Copy Address**, that of a file or drawer **Copy Path**, that of a line in the boot
+sequence **Copy Line**.
+
+**VoiceOver.** Buttons that show only a symbol, the lock, the load curve, the bars
+and the live picture carry a spoken name; the light on a tile says its state.
 
 ---
 

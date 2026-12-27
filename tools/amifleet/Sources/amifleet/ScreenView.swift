@@ -301,26 +301,25 @@ struct ScreenView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("\(machine.name) — live").font(theme.font(12)).bold().titleText()
+            WindowBar(subtitle: session.statusLine) {
+                Text("\(machine.name) — live").font(theme.font(12)).bold().titleText().layoutPriority(1)
                 Text(session.statusLine).font(theme.font(10)).titleText(secondary: true).lineLimit(1)
-                Spacer()
+                    .wholeText(session.statusLine)
+            } controls: {
                 screenMenu
                 clipMenu
                 Button("VNC") { openWindow(id: "vnc", value: machine.id) }
                     .themedButton()
                     .help(t("Open the native VNC view (installs/starts AmiVNC as needed)", "Eigene VNC-Ansicht öffnen (installiert und startet AmiVNC bei Bedarf)"))
                 Toggle(t("Game mouse", "Spielemaus"), isOn: $session.gameMouse)
-                    .toggleStyle(.checkbox).font(theme.font(11)).titleText()
+                    .toggleStyle(.checkbox).font(theme.font(11)).titleText().padding(.leading, theme == .macOS ? 8 : 0)
                     .help(t("For ScummVM and other SDL programs that ignore clicks. A click takes about a second.",
                             "Für ScummVM und andere SDL-Programme, die auf Klicks nicht reagieren. Ein Klick dauert etwa eine Sekunde."))
                 Toggle(t("Inspect", "Inspektor"), isOn: $showInspector)
-                    .toggleStyle(.checkbox).font(theme.font(11)).titleText()
+                    .toggleStyle(.checkbox).font(theme.font(11)).titleText().padding(.leading, theme == .macOS ? 8 : 0)
                 Toggle("Pause", isOn: $session.paused)
-                    .toggleStyle(.checkbox).font(theme.font(11)).titleText()
+                    .toggleStyle(.checkbox).font(theme.font(11)).titleText().padding(.leading, theme == .macOS ? 8 : 0)
             }
-            .padding(8)
-            .titleBar()
 
             HStack(spacing: 0) {
                 GeometryReader { geo in
@@ -328,7 +327,8 @@ struct ScreenView: View {
                     ZStack {
                         theme.backdrop
                         if let cg = session.image {
-                            Image(decorative: cg, scale: 1)
+                            Image(cg, scale: 1, label: Text(t("Screen of \(machine.name), \(cg.width) by \(cg.height) pixels",
+                                                              "Bildschirm von \(machine.name), \(cg.width) mal \(cg.height) Pixel")))
                                 .resizable()
                                 .interpolation(.none)      // chunky pixels, as nature intended
                                 .frame(width: fitted.width, height: fitted.height)
@@ -379,7 +379,7 @@ struct ScreenView: View {
         } label: {
             Text(session.clipNote.isEmpty ? t("Clipboard", "Zwischenablage") : session.clipNote).font(theme.font(11))
         }
-        .frame(maxWidth: 170)
+        .frame(maxWidth: theme.wide(170))
         .disabled(!can)
         .help(can
               ? t("⌘V in this window puts the Mac's clipboard text on the Amiga's and pastes it there with Right Amiga-V. ⌘C copies on the Amiga with Right Amiga-C and fetches the text.",
@@ -397,7 +397,7 @@ struct ScreenView: View {
         } label: {
             Text(session.viewed.map(name) ?? t("Front screen", "Vorderster Bildschirm")).font(theme.font(11))
         }
-        .frame(maxWidth: 190)
+        .frame(maxWidth: theme.wide(190))
         .help(t("Look at a screen behind the front one, say when a crashed program covers it",
                 "Einen hinteren Bildschirm ansehen, etwa wenn ein abgestürztes Programm davor liegt"))
     }

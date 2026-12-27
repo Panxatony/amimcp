@@ -20,16 +20,14 @@ struct TasksView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(t("\(list.tasks.count) tasks", "\(list.tasks.count) Tasks")).font(theme.font(12)).bold().titleText()
-                Spacer()
+            } controls: {
                 TextField(t("Filter", "Filtern"), text: $filter).themedField().frame(width: 150)
                     .focused($filtering)
                     .background(Button("") { filtering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true))
                 Button(busy ? "…" : t("Refresh", "Aktualisieren")) { Task { await load() } }.themedButton().disabled(busy).keyboardShortcut("r")
             }
-            .padding(8)
-            .titleBar()
 
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -74,7 +72,7 @@ struct TasksView: View {
 
     private func row(_ task: AmigaTask) -> some View {
         HStack(spacing: 8) {
-            Text("\(task.priority)").font(theme.mono(11)).foregroundColor(theme.accent).frame(width: 36, alignment: .trailing)
+            Text("\(task.priority)").font(theme.mono(11)).foregroundColor(theme.accent).frame(width: theme.wide(36), alignment: .trailing)
             Text(task.name).font(theme.font(11)).foregroundColor(theme.text).lineLimit(1).textSelection(.enabled)
             Spacer(minLength: 4)
             if task.name != "(unnamed)" {

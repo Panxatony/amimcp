@@ -52,9 +52,9 @@ struct FollowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(path).font(theme.font(12)).bold().titleText().lineLimit(1).truncationMode(.head)
-                Spacer()
+            } controls: {
                 Button(marked ? "★" : "☆") { bookmarks.toggle(path, machine.id) }.themedButton()
                     .help(marked ? t("Remove from the Logs menu", "Aus dem Menü „Logs“ entfernen")
                                  : t("Keep in the Logs menu of the files window", "Im Menü „Logs“ des Dateien-Fensters merken"))
@@ -62,8 +62,6 @@ struct FollowView: View {
                     .help(t("Empties this window, not the file", "Leert nur dieses Fenster, nicht die Datei"))
                 Button(paused ? t("Continue", "Weiter") : t("Pause", "Anhalten")) { paused.toggle() }.themedButton()
             }
-            .padding(8)
-            .titleBar()
 
             LogTextView(text: text, theme: theme).bevel(sunken: true).padding(8)
 
@@ -123,7 +121,7 @@ struct FollowView: View {
 /// Read-only text that stays at the end, unless the reader has scrolled up.
 struct LogTextView: NSViewRepresentable {
     let text: String
-    let theme: Theme
+    let theme: Look
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -138,7 +136,7 @@ struct LogTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let view = scroll.documentView as! NSTextView
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: theme == .macOS ? .regular : .medium),
+            .font: NSFont.monospacedSystemFont(ofSize: theme.points(12), weight: theme == .macOS ? .regular : .medium),
             .foregroundColor: NSColor(theme.text)]
         view.drawsBackground = false
         scroll.drawsBackground = true

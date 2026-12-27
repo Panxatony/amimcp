@@ -16,9 +16,9 @@ struct CrashView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            WindowBar {
                 Text(t("Last crash", "Letzter Absturz")).font(theme.font(12)).bold().titleText()
-                Spacer()
+            } controls: {
                 if let last = status.last {
                     Button(copied ? t("Copied", "Kopiert") : t("Copy as text", "Als Text kopieren")) {
                         NSPasteboard.general.clearContents()
@@ -30,8 +30,6 @@ struct CrashView: View {
                 Button(t("Ask again", "Neu abfragen")) { copied = false; fleet.refreshLast(machine.id) }
                     .themedButton().disabled(!status.online || !status.supports(.last))
             }
-            .padding(8)
-            .titleBar()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {

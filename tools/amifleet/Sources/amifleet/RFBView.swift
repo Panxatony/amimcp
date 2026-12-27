@@ -276,29 +276,28 @@ struct RFBView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("\(machine.name) — VNC").font(theme.font(12)).bold().titleText()
+            WindowBar(subtitle: session.statusLine) {
+                Text("\(machine.name) — VNC").font(theme.font(12)).bold().titleText().layoutPriority(1)
                 Text(session.statusLine).font(theme.font(10)).titleText(secondary: true)
-                Spacer()
+            } controls: {
                 Picker("", selection: $scaleMode) {
                     Text(t("Fit", "Passend")).tag(ScaleMode.fit)
                     Text("1×").tag(ScaleMode.actual)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: t == .de ? 112 : 84)
+                .pickerStyle(.segmented).labelsHidden().frame(width: theme.wide(t == .de ? 112 : 84))
                 .titleText()
                 Button("⛶") { NSApplication.shared.keyWindow?.toggleFullScreen(nil) }
                     .themedButton().help(t("Full screen", "Vollbild"))
+                    .accessibilityLabel(t("Full screen", "Vollbild"))
                 Toggle(t("Fast", "Schnell"), isOn: Binding(get: { session.fast }, set: { session.setFast($0) }))
-                    .toggleStyle(.checkbox).font(theme.font(11)).titleText()
+                    .toggleStyle(.checkbox).font(theme.font(11)).titleText().padding(.leading, theme == .macOS ? 8 : 0)
                     .help(t("Low-bandwidth 256-colour mode (BGR233) — 4× less data, ideal on real 68k", "Sparmodus mit 256 Farben (BGR233): ein Viertel der Daten, ideal für echte 68k"))
                 Toggle(t("Files", "Dateien"), isOn: $showFiles)
-                    .toggleStyle(.checkbox).font(theme.font(11)).titleText()
+                    .toggleStyle(.checkbox).font(theme.font(11)).titleText().padding(.leading, theme == .macOS ? 8 : 0)
                     .help(t("Browse the Amiga's drives and drag files to the Mac", "Laufwerke des Amigas durchsuchen und Dateien auf den Mac ziehen"))
                 Circle().fill(session.phase == .streaming ? Color.green : Color.red)
                     .frame(width: 9, height: 9)
             }
-            .padding(8)
-            .titleBar()
 
             HStack(spacing: 0) {
                 GeometryReader { geo in
@@ -373,7 +372,8 @@ struct RFBView: View {
             theme.backdrop
             switch session.phase {
             case .streaming where session.image != nil:
-                Image(decorative: session.image!, scale: 1)
+                Image(session.image!, scale: 1, label: Text(t("Screen of \(machine.name), \(session.image!.width) by \(session.image!.height) pixels",
+                                                          "Bildschirm von \(machine.name), \(session.image!.width) mal \(session.image!.height) Pixel")))
                     .resizable().interpolation(.none)
                     .frame(width: displayed.width, height: displayed.height)
                     .overlay(alignment: .topLeading) { cursorOverlay(displayed: displayed) }
