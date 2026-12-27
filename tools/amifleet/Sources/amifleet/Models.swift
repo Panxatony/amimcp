@@ -161,6 +161,7 @@ final class Fleet: ObservableObject {
     private var scheduleTask: Task<Void, Never>?
     private var memory: [UUID: AmigaMemory] = [:]
     private var loads: [UUID: LoadHistory] = [:]
+    private var outages: [UUID: OutageWatch] = [:]
     private var memoryTries: [UUID: Int] = [:]
     private var memoryAsking: Set<UUID> = []
     private let store = MachineStore()
@@ -189,6 +190,7 @@ final class Fleet: ObservableObject {
         machines.removeAll { $0.id == m.id }
         status[m.id] = nil
         loads[m.id] = nil
+        outages[m.id] = nil
         lasts[m.id] = nil; lastTries[m.id] = nil
         UserDefaults.standard.removeObject(forKey: Self.seenKey(m.id))
         save()
@@ -274,6 +276,9 @@ final class Fleet: ObservableObject {
                 if let load = merged.load { loads[id, default: LoadHistory()].add(load) } else if !st.online { loads[id] = nil }
                 merged.loads = loads[id] ?? LoadHistory()
                 status[id] = merged
+                if let event = outages[id, default: OutageWatch()].note(online: st.online), let m = machine(id) {
+                    Notifier.shared.tell(event, about: m)
+                }
                 learnMemory(id, merged)
                 learnLast(id, merged)
                 keepLease(id, merged)

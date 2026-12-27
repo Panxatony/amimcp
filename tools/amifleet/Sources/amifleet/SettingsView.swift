@@ -1,5 +1,5 @@
 // SettingsView.swift — the Settings window (⌘,), in sections: appearance,
-// machines, reserving.
+// machines, notifications, reserving.
 
 import SwiftUI
 import AmigaKit
@@ -12,6 +12,9 @@ struct SettingsView: View {
     @AppStorage(Fleet.loadKey) private var showLoad = true
     @AppStorage(TextSize.defaultsKey) private var textSize = TextSize.small
     @State private var leaseName = Fleet.leaseName
+    @AppStorage(Notifier.key) private var notify = false
+    /// What macOS says to notifications from amifleet; nil while not asked.
+    @State private var notifyAllowed: Bool?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -45,6 +48,24 @@ struct SettingsView: View {
                 note(t("Needs agent 0.18. While this is on, a small program on the Amiga measures the load. Switched off, it ends after about 15 seconds.",
                        "Braucht Agent 0.18. Solange das an ist, misst ein kleines Programm auf dem Amiga die Last. Ausgeschaltet endet es nach etwa 15 Sekunden."))
             }
+            section(t("Notifications", "Mitteilungen")) {
+                Toggle(t("Notify when an Amiga stops answering or is back", "Melden, wenn ein Amiga nicht mehr antwortet oder wieder da ist"), isOn: $notify)
+                    .disabled(!Notifier.possible)
+                    .onChange(of: notify) { on in
+                        if on { Notifier.shared.allow { notifyAllowed = $0 } }
+                    }
+                note(t("A notification of macOS, also while amifleet is behind other windows; amifleet has to be open. Silence of less than \(Int(OutageWatch.patience)) seconds is not reported.",
+                       "Eine Mitteilung von macOS, auch wenn amifleet hinter anderen Fenstern liegt; amifleet muss dazu offen sein. Schweigen von weniger als \(Int(OutageWatch.patience)) Sekunden wird nicht gemeldet."))
+                if !Notifier.possible {
+                    note(t("Not available: amifleet was started as a bare program, not as an app.",
+                           "Nicht verfügbar: amifleet wurde als bloßes Programm gestartet, nicht als App."))
+                } else if notify, notifyAllowed == false {
+                    Text(t("macOS does not let amifleet show notifications. Allow them in System Settings → Notifications → amifleet.",
+                           "macOS lässt amifleet keine Mitteilungen zeigen. Erlaube sie in den Systemeinstellungen → Mitteilungen → amifleet."))
+                        .font(theme.font(10)).foregroundColor(theme.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             section(t("Reserving", "Reservieren")) {
                 LabeledContent(t("Name", "Name")) {
                     TextField("amifleet", text: $leaseName).themedField()
@@ -61,6 +82,7 @@ struct SettingsView: View {
         .frame(width: theme.wide(420))
         .background(theme.background)
         .navigationTitle(t("Settings", "Einstellungen"))
+        .onAppear { if notify { Notifier.shared.allowed { notifyAllowed = $0 } } }
     }
 
     /// A headed group of settings, in a box of its own.

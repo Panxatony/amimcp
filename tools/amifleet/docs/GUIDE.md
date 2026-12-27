@@ -204,7 +204,7 @@ amifleet never takes the Amiga away from somebody who holds it.
 Right-click a tile and choose **Restart Amiga…** to reboot it (agent 0.15+). It
 comes back on the board only if amiagent starts at boot.
 
-**Settings** (⌘,) are in three sections, all applied at once and remembered:
+**Settings** (⌘,) are in four sections, all applied at once and remembered:
 
 - **Appearance**
   - **Theme** — *Workbench 1.2*, *Workbench 3* (the default) or *macOS*, which
@@ -218,6 +218,15 @@ comes back on the board only if amiagent starts at boot.
 - **Machines** — **Show CPU load**, on by default. Off, amifleet no longer asks for
   it, and the measuring program on the Amiga ends after about 15 seconds. The uptime
   stays.
+- **Notifications** — **Notify when an Amiga stops answering or is back**, off by
+  default. Switched on, macOS asks once whether amifleet may show notifications. From
+  then on an Amiga that was on and has not answered for 30 seconds is reported, and
+  reported again when it answers, with how long it was away. A shorter silence is not
+  reported, and neither is an Amiga that was off when amifleet started. amifleet has
+  to be open for this; its window may be hidden or behind others. An Amiga you restart
+  yourself is reported like any other. An agent older than 0.21 does not answer while
+  it runs a long command, so it is reported as silent for that time. If macOS refuses,
+  the Settings say so: allow amifleet under **System Settings → Notifications**.
 - **Reserving** — the name under which amifleet reserves an Amiga.
 
 **Reading and copying.** A message that does not fit its line (on a tile, in a status

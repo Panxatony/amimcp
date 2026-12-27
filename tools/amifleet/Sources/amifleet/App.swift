@@ -231,5 +231,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.appearance = Theme.saved.appearance
         NSApp.activate(ignoringOtherApps: true)
+        Notifier.shared.start()
     }
 }
