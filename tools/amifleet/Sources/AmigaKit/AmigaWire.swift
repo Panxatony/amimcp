@@ -123,6 +123,16 @@ public struct AmigaClient: Sendable {
 
     public func request(_ code: UInt8, _ payload: Data = Data(),
                  timeout: TimeInterval = 10) throws -> Data {
+        do { return try once(code, payload, timeout: timeout) }
+        catch let first as AmigaWireError {
+            guard case .unreachable = first, Busy.patient.contains(code), isBusy() else { throw first }
+            return try waitingOut(code, payload, timeout: timeout)
+        }
+    }
+
+    /// One request, one connection, no second try.
+    func once(_ code: UInt8, _ payload: Data = Data(),
+                      timeout: TimeInterval = 10) throws -> Data {
         let auth = try AmigaText.encode(token)
         // Prefer TLS. Plain is used only for an agent that has never answered
         // over TLS, and only when the tunnel could not be opened at all: once a

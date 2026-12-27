@@ -283,6 +283,7 @@ struct MachineTile: View {
                             .help(t("Shell, screen and files are refused until then.",
                                     "Shell, Bildschirm und Dateien sind bis dahin gesperrt."))
                     }
+                    if status.online { BusyNote(host: machine.host) }
                     if status.crashUnseen, let last = status.last {
                         Button { openWindow(id: "crash", value: machine.id) } label: {
                             Text(crashText(last)).font(theme.font(10)).foregroundColor(theme.error)

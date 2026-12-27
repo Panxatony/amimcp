@@ -101,6 +101,7 @@ final class Fleet: ObservableObject {
     private var memory: [UUID: AmigaMemory] = [:]
     private var loads: [UUID: LoadHistory] = [:]
     private var memoryTries: [UUID: Int] = [:]
+    private var memoryAsking: Set<UUID> = []
     private let store = MachineStore()
 
     init() {
@@ -263,14 +264,19 @@ final class Fleet: ObservableObject {
         guard st.online else { memory[id] = nil; memoryTries[id] = nil; return }
         guard memory[id] == nil, memoryTries[id, default: 0] < 3, st.lease?.blocksUs != true,
               let m = machine(id) else { return }
+        guard !memoryAsking.contains(id) else { return }       // one question at a time
+        memoryAsking.insert(id)
         memoryTries[id, default: 0] += 1
         Task {
+            defer { memoryAsking.remove(id) }
             do {
                 guard let found = try await m.client.memory() else { return }
                 memory[id] = found
                 status[id]?.memory = found
             } catch AmigaWireError.refused(let why) where why.hasPrefix("a command is still running") {
                 memoryTries[id, default: 1] -= 1            // the shell is busy: later
+            } catch AmigaWireError.unreachable {
+                memoryTries[id, default: 1] -= 1            // kept behind a long command (0.21): later
             } catch {}
         }
     }

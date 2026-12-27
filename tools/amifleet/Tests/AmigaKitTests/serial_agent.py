@@ -4,7 +4,9 @@ it waits for an EXEC it accepts nothing else.
 
     serial_agent.py PORT MODE DIR
 
-MODE: new, or old (no PUTRANGE, ABANDON, REBOOT or LEASES). Uploads land in
+MODE: new, old (no PUTRANGE, ABANDON, REBOOT or LEASES), or beside (new, and
+like amiagent 0.21 it answers PING and BREAK while it waits for an EXEC and keeps other
+requests until then). Uploads land in
 DIR. "sleep N" and "stubborn N" (ignores BREAK) are the only slow commands.
 Prints one line per request: its code and, for text payloads, the text.
 """
@@ -99,6 +101,31 @@ def reap():
     job = None
 
 
+held = []                   # requests that came in while an EXEC was waited for
+
+
+def beside():
+    """Like amiagent 0.21: a PING is answered beside the waiting EXEC, anything
+    else is kept and served once that has ended."""
+    srv.settimeout(0.02)
+    try:
+        s, _ = srv.accept()
+    except socket.timeout:
+        return
+    finally:
+        srv.settimeout(None)
+    try:
+        head = exact(s, 12)
+        body = exact(s, struct.unpack(">I", head[8:])[0])
+    except (EOFError, OSError):
+        s.close()
+        return
+    if head[4] in (0x01, 0x09):             # PING and BREAK get through
+        answer(s, head, body)
+    else:
+        held.append((s, head, body))
+
+
 def execute(body):
     global job, seq
     (wait,), cmd = struct.unpack(">H", body[:2]), body[2:].decode("latin-1")
@@ -151,7 +178,10 @@ def execute(body):
     threading.Thread(target=run, args=(job,), daemon=True).start()
     until = time.time() + wait
     while time.time() < until and not job["done"]:
-        time.sleep(0.02)                    # nobody else is served meanwhile
+        if mode == "beside":
+            beside()
+        else:
+            time.sleep(0.02)                # nobody else is served meanwhile
     if job["done"]:
         out = files[job["out"]]
         reap()
@@ -189,6 +219,8 @@ def put(body, ranged):
 
 def handle(code, body):
     global job
+    if code == 0x01:
+        return b"amiagent 0.21.0"
     if code == 0x02:
         return execute(body)
     if code == 0x03:
@@ -271,7 +303,7 @@ def handle(code, body):
         if not job["stubborn"]:
             job["stop"].set()
         return b"sent Ctrl-C"
-    if mode == "new":
+    if mode != "old":
         if code == 0x20:
             return CLIP[0]
         if code == 0x21:
@@ -309,11 +341,10 @@ srv.bind(("127.0.0.1", port))
 srv.listen(16)
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 print("ready", flush=True)
-while True:
-    s, _ = srv.accept()
+
+
+def answer(s, head, body):
     try:
-        head = exact(s, 12)
-        body = exact(s, struct.unpack(">I", head[8:])[0])
         print(head[4], body[2:].decode("latin-1") if head[4] == 2 else
               body.hex() if head[4] == 8 else body.decode("latin-1") if head[4] in (14, 18) else
               "%d %d" % struct.unpack(">II", body[:8]) if head[4] == 20 else "", flush=True)
@@ -325,3 +356,16 @@ while True:
     except (EOFError, OSError, Drop):
         pass
     s.close()
+
+
+while True:
+    while held:
+        answer(*held.pop(0))
+    s, _ = srv.accept()
+    try:
+        head = exact(s, 12)
+        body = exact(s, struct.unpack(">I", head[8:])[0])
+    except (EOFError, OSError):
+        s.close()
+        continue
+    answer(s, head, body)

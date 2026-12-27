@@ -137,6 +137,9 @@ The icon is rendered from `icon/makeicon.swift` (CoreGraphics, no deps);
   The agent serves one connection at a time and accepts nothing while it waits
   for an EXEC, so the shell waits 5 s at most and then follows the command
   through its capture file in `T:`.
+- `AmigaKit/Busy.swift` — an agent from 0.21 keeps a request while it waits for an
+  EXEC or a script; if a PING is still answered, a request that only reads is asked
+  again until its answer comes, and the windows show that the Amiga is busy.
 - `AmigaKit/RemoteInput.swift` — gestures as `INPUT SCRIPT`, the ordered input queue,
   `UIACT settext`, `MENUS`.
 - `AmigaKit/SystemTools.swift` — tasks (`TASKLIST`/`TASKPRI` on the agent's ARexx port,

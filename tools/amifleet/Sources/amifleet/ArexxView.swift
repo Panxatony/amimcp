@@ -115,8 +115,8 @@ struct ArexxView: View {
                     }
                     .frame(height: 120)
                     .background(theme.inset(0.4)).bevel(sunken: true)
-                    Text(t("While a script runs, the agent answers nothing else. One that never ends blocks it until you type HI in a Shell on the Amiga.",
-                           "Solange ein Skript läuft, antwortet der Agent auf nichts anderes. Endet es nie, hilft nur HI in einer Shell am Amiga."))
+                    Text(t("While a script runs, the agent answers status requests only (from 0.21; before that, nothing) and keeps everything else until it has ended. One that never ends blocks it until you type HI in a Shell on the Amiga.",
+                           "Solange ein Skript läuft, beantwortet der Agent nur Statusabfragen (ab 0.21, davor gar nichts) und hält alles andere zurück, bis es endet. Endet es nie, hilft nur HI in einer Shell am Amiga."))
                         .font(theme.font(10)).foregroundColor(theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }

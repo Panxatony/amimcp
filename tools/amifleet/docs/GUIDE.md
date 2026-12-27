@@ -220,6 +220,12 @@ the input line offers:
 
 The Amiga runs one command at a time, so the next one has to wait for either.
 
+With an agent from 0.21 the Shell offers **Wait for the end (return code)**. It is
+off to begin with. Switched on, the Shell waits up to ten minutes for a command, so
+you get its return code however long it takes, and Stop and Let go reach it at
+once. The price: Files and the screen stand still until the command has ended.
+The tile stays up to date.
+
 **Report** shows every field the agent publishes and, under **Drives**, the disks and
 partitions with their size and file system (agent 0.14+), each with a bar for how full
 it is. The bars are read when the window opens and on **Refresh**, with the AmigaDOS
@@ -243,8 +249,13 @@ up without the assign `AMIPKG:`, enter its drawer once.
 **ARexx** opens a window for scripts. It lists the programs that can be controlled;
 click one to start a script for it. ⌘R runs the script, ⌘S keeps it for all your
 machines. What the script hands to `return` is shown; output of `say` is not. ARexx
-(RexxMast) must be running on the Amiga. **A script that never ends blocks the agent
-completely** until you type `HI` in a Shell on the Amiga. *Unfreeze IMP*, formerly a
+(RexxMast) must be running on the Amiga. While a script runs, an agent from 0.21
+still answers status requests, so the tile stays up to date, and keeps everything
+else until the script has ended. A window that only reads, such as Files or Screen,
+then says that the Amiga is busy and gets its answer afterwards, for up to five
+minutes; anything that changes the Amiga is not sent twice and reports an error
+instead. An older agent answers nothing meanwhile. **A script that never ends blocks
+the agent** until you type `HI` in a Shell on the Amiga. *Unfreeze IMP*, formerly a
 button in the report, is one of the scripts supplied.
 
 **Tasks** shows what is running and at which priority, and changes it (agent 0.12+).

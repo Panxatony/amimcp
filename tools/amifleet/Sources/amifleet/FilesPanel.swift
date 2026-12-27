@@ -550,6 +550,7 @@ struct FilesPanel: View {
             .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 2).opacity(dropping && model.canUpload ? 1 : 0)
                 .allowsHitTesting(false))
 
+            BusyNote(host: model.client.host)
             Text(model.status).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.7)).lineLimit(1)
                 .help(model.status)
         }

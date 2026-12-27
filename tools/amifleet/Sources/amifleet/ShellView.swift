@@ -16,6 +16,13 @@ struct ShellView: View {
     /// A command that outlived the agent's wait; it blocks the next one.
     @State private var job: RunningCommand?
     @State private var jobNote = ""
+    /// Wait for the end of a command instead of following it after 5 s.
+    @AppStorage("shellWaits") private var waits = false
+    /// The command the agent is waiting for right now, and since when.
+    @State private var awaited: (command: String, since: Date)?
+    @State private var awaitedNote = ""
+    /// How long the agent is asked to wait when `waits` is on.
+    private static let longWait: UInt16 = 600
 
     struct ShellEntry: Identifiable {
         let id = UUID()
@@ -67,6 +74,15 @@ struct ShellView: View {
             .bevel(sunken: true)
 
             if let job { jobBar(job) }
+            if let awaited { awaitedBar(awaited.command, awaited.since) }
+            if canWait {
+                Toggle(t("Wait for the end (return code)", "Auf das Ende warten (Rückgabewert)"), isOn: $waits)
+                    .toggleStyle(.checkbox).font(theme.font(10)).foregroundColor(theme.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 4)
+                    .disabled(running)
+                    .help(t("The Shell then shows the return code of long commands too and Stop reaches them at once. Files and the screen stand still until the command has ended; the tile stays up to date.",
+                            "Die Shell zeigt dann auch bei langen Befehlen den Rückgabewert, und Abbrechen erreicht sie sofort. Dateien und Bildschirm stehen, bis der Befehl endet; die Kachel bleibt aktuell."))
+            }
 
             HStack(spacing: 8) {
                 Text(running ? "…" : ">").font(theme.mono(12)).bold()
@@ -108,6 +124,42 @@ struct ShellView: View {
         }
         .foregroundColor(theme.text)
         .padding(8)
+    }
+
+    /// Status requests, BREAK and ABANDON get through while the agent waits.
+    private var canWait: Bool { status.supports(.beside) }
+
+    /// Shown while the agent waits for a command: both buttons reach it there.
+    private func awaitedBar(_ cmd: String, _ since: Date) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                TimelineView(.periodic(from: since, by: 1)) { now in
+                    let s = max(0, Int(now.date.timeIntervalSince(since)))
+                    Text(t("Running (\(s) s): \(cmd)", "Läuft (\(s) s): \(cmd)"))
+                        .font(theme.font(11)).lineLimit(1).truncationMode(.middle)
+                }
+                if !awaitedNote.isEmpty {
+                    Text(awaitedNote).font(theme.font(10)).foregroundColor(theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            Button(t("Stop", "Abbrechen")) { beside { try await machine.client.breakCommand() }
+                awaitedNote = t("Ctrl-C sent. Not every program obeys it.", "Ctrl-C gesendet. Nicht jedes Programm reagiert darauf.") }
+                .themedButton().help(t("Send Ctrl-C to the command", "Ctrl-C an den Befehl senden"))
+            Button(t("Let go", "Freigeben")) { beside { try await machine.client.abandonCommand() } }.themedButton()
+                .help(t("Leave the command running and free the shell. Its output is lost.",
+                        "Den Befehl weiterlaufen lassen und die Shell freigeben. Seine Ausgabe geht verloren."))
+        }
+        .foregroundColor(theme.text)
+        .padding(8)
+    }
+
+    private func beside(_ ask: @escaping () async throws -> Void) {
+        Task {
+            do { try await ask() }
+            catch { awaitedNote = error.localizedDescription }
+        }
     }
 
     /// Wait for a background command to end, then show what it printed.
@@ -156,9 +208,11 @@ struct ShellView: View {
         command = ""
         running = true
         Task {
-            defer { running = false }
+            defer { running = false; awaited = nil }
             do {
-                switch try await machine.client.execFollowing(cmd) {
+                let long = waits && canWait
+                if long { awaitedNote = ""; awaited = (cmd, Date()) }
+                switch try await machine.client.execFollowing(cmd, wait: long ? Self.longWait : 5) {
                 case .finished(let rc, let out):
                     transcript.append(ShellEntry(command: cmd, rc: rc,
                         output: AmigaText.console(out).trimmingCharacters(in: .whitespacesAndNewlines)))
@@ -171,6 +225,9 @@ struct ShellView: View {
                     command = cmd
                     job = earlier
                 }
+            } catch AmigaWireError.refused(let why) where why.hasPrefix("the command was abandoned") {
+                transcript.append(ShellEntry(command: cmd, rc: nil,
+                    output: t("(left running on the Amiga)", "(läuft auf dem Amiga weiter)")))
             } catch {
                 transcript.append(ShellEntry(command: cmd, rc: -1,
                     output: error.localizedDescription))

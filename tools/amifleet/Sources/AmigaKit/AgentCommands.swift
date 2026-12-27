@@ -24,6 +24,8 @@ public struct AgentVersion: Comparable, Sendable {
     public static let leases = AgentVersion(0, 17)
     public static let load = AgentVersion(0, 18)
     public static let last = AgentVersion(0, 19)
+    /// Status requests, BREAK and ABANDON are answered beside a waiting EXEC.
+    public static let beside = AgentVersion(0, 21)
 }
 
 /// Who has reserved the machine, and whether it is paused at the keyboard.
@@ -92,9 +94,12 @@ extension AmigaClient {
 
     /// Run a command, waiting only `wait` seconds for it.
     ///
-    /// The agent serves one connection at a time and accepts nothing — no
-    /// BREAK, no status poll — while it waits for an EXEC. So the wait is kept
-    /// short, and a command that outlives it is followed through its output file.
+    /// Before 0.21 the agent accepts nothing — no BREAK, no status poll — while
+    /// it waits for an EXEC, and from 0.21 it still keeps everything but status
+    /// requests, BREAK and ABANDON until then. So the wait is kept short, and a
+    /// command that outlives it is followed through its output file. A longer
+    /// wait gets the return code, at the price of files and screen standing
+    /// still meanwhile.
     public func execFollowing(_ command: String, wait: UInt16 = 5) async throws -> ExecResult {
         do {
             let (rc, out) = try await exec(command, deadline: wait)

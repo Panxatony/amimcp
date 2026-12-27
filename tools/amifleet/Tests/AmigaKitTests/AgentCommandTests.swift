@@ -43,6 +43,56 @@ final class AgentCommandTests: XCTestCase {
         guard case .finished = try await client.execFollowing("Echo") else { return XCTFail("shell still blocked") }
     }
 
+    func testKeptRequestIsAskedAgainUntilItIsAnswered() async throws {
+        try start("beside")
+        let c = client
+        async let long = c.exec("sleep 3", deadline: 10)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let asked = Date()
+        async let listed = Task.detached { try c.request(AmigaClient.cmdList, AmigaText.encode("SYS:"), timeout: 1) }.value
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        XCTAssertTrue(Busy.isWaiting("127.0.0.1"))
+        _ = try await listed
+        XCTAssertGreaterThan(Date().timeIntervalSince(asked), 2)
+        XCTAssertFalse(Busy.isWaiting("127.0.0.1"))
+        _ = try await long
+    }
+
+    func testBreakReachesACommandThatIsWaitedFor() async throws {
+        try start("beside")
+        let c = client
+        async let long = c.execFollowing("sleep 60", wait: 600)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        try await c.breakCommand()
+        guard case .finished(_, let out) = try await long else { return XCTFail("not waited for") }
+        XCTAssertEqual(out, "*** Break\n")
+    }
+
+    func testSilentAgentIsNotWaitedFor() async throws {
+        try start()
+        let c = client
+        async let long = c.exec("sleep 5", deadline: 10)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        do {
+            _ = try await Task.detached { try c.request(AmigaClient.cmdList, AmigaText.encode("SYS:"), timeout: 1) }.value
+            XCTFail("answered")
+        } catch AmigaWireError.unreachable {}
+        XCTAssertFalse(Busy.isWaiting("127.0.0.1"))
+        _ = try? await long
+    }
+
+    func testChangingRequestIsNotAskedTwice() async throws {
+        try start("beside")
+        let c = client
+        async let long = c.exec("sleep 3", deadline: 10)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        do {
+            _ = try await Task.detached { try c.request(AmigaClient.cmdClipPut, Data("x".utf8), timeout: 1) }.value
+            XCTFail("answered")
+        } catch AmigaWireError.unreachable {}
+        _ = try await long
+    }
+
     func testBreakEndsACommand() async throws {
         try start()
         let job = try await running("sleep 60")
