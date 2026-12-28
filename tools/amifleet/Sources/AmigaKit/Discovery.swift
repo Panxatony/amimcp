@@ -35,7 +35,9 @@ public enum Discovery {
     /// A question has to be as long as the longest answer, so that an agent
     /// is of no use for flooding somebody else.
     public static let askLength = 128
-    static let label = Data("amiagent-discovery-1".utf8)
+    /// 2: the answer names the agent's own address, signed with the rest.
+    static let format: UInt8 = 2
+    static let label = Data("amiagent-discovery-2".utf8)
 
     /// 16 bytes nobody can guess, new for every question.
     public static func nonce() -> Data {
@@ -45,28 +47,34 @@ public enum Discovery {
 
     public static func question(nonce: Data) -> Data {
         var q = Data("AMIQ".utf8)
-        q.append(contentsOf: [1, 0, 0, 0])
+        q.append(contentsOf: [format, 0, 0, 0])
         q.append(nonce.prefix(16))
         q.append(Data(count: askLength - q.count))
         return q
     }
 
-    /// Read an answer. Nil for anything that is not one, or that answers
-    /// another question than the one with `nonce`.
+    /// Read an answer that came from `host`. Nil for anything that is not one,
+    /// that answers another question than the one with `nonce`, or that names
+    /// another address than the one it came from: somebody may have passed the
+    /// question on to the agent and handed its answer back, to be taken for it
+    /// and be sent the token.
     public static func answer(_ data: Data, nonce: Data, host: String) -> AgentAnswer? {
         let d = [UInt8](data)
-        guard d.count >= 60, d.count <= askLength, Array(d[0..<4]) == Array("AMIA".utf8), d[4] == 1 else { return nil }
+        guard d.count >= 64, d.count <= askLength, Array(d[0..<4]) == Array("AMIA".utf8), d[4] == format else { return nil }
         let vlen = Int(d[10]), nlen = Int(d[11])
-        guard d.count == 60 + vlen + nlen, Array(d[12..<28]) == [UInt8](nonce) else { return nil }
+        guard d.count == 64 + vlen + nlen, Array(d[12..<28]) == [UInt8](nonce) else { return nil }
+        var from = in_addr()
+        guard inet_pton(AF_INET, host, &from) == 1,
+              withUnsafeBytes(of: from, { Array($0) }) == Array(d[28..<32]) else { return nil }
         let port = UInt16(d[6]) << 8 | UInt16(d[7]), tls = UInt16(d[8]) << 8 | UInt16(d[9])
         guard port != 0 else { return nil }
-        let text = d[60...]
+        let text = d[64...]
         return AgentAnswer(
             host: host, port: port, tlsPort: d[5] & 2 != 0 && tls != 0 ? tls : nil,
             version: AmigaText.decode(Data(text.prefix(vlen))),
             name: AmigaText.decode(Data(text.dropFirst(vlen))),
             hasToken: d[5] & 1 != 0,
-            signed: label + Data(d[0..<28]) + Data(text), mac: Data(d[28..<60]))
+            signed: label + Data(d[0..<32]) + Data(text), mac: Data(d[32..<64]))
     }
 
     /// The agent an entry with this token and port has become, if exactly one

@@ -3,10 +3,11 @@ import XCTest
 
 /// The answers below were made by the agent's own code (agent/disco.h), built
 /// for this Mac and for a 68020, for the question with the bytes 3, 20, 37 ...
+/// and an agent whose own address is 10.0.0.5.
 final class DiscoveryTests: XCTestCase {
     private let nonce = Data((0..<16).map { UInt8(truncatingIfNeeded: $0 * 17 + 3) })
-    private let withToken = "414d494101011ea800000609031425364758697a8b9cadbecfe0f1022f1ad05adcc1d7a687f6c7855b0b4d0bb2572f2de8feaa96e1c9aba2c040db84302e32322e30616d69676131323030"
-    private let withoutToken = "414d494101001ea800000609031425364758697a8b9cadbecfe0f102bda1a3c80f8c3dcce52d2484c442a4d165e4ab1a3b735db3a1ba738d5c7011be302e32322e30616d69676131323030"
+    private let withToken = "414d494102011ea800000609031425364758697a8b9cadbecfe0f1020a00000541d46cf9eb84752c1ed7c3d888a6157bf251411fe57d231f7ee76c4652ff48f0302e32322e30616d69676131323030"
+    private let withoutToken = "414d494102001ea800000609031425364758697a8b9cadbecfe0f1020a0000053f415b0b0a222294294d792fed2c5cf3c589981deb811e5ceea825e0cbcbc9c8302e32322e30616d69676131323030"
 
     private func data(_ hex: String) -> Data {
         var out = Data(), it = hex.makeIterator()
@@ -17,7 +18,7 @@ final class DiscoveryTests: XCTestCase {
     func testAQuestionIsAsLongAsTheLongestAnswer() {
         let q = Discovery.question(nonce: nonce)
         XCTAssertEqual(q.count, 128)
-        XCTAssertEqual(Array(q.prefix(8)), Array("AMIQ".utf8) + [1, 0, 0, 0])
+        XCTAssertEqual(Array(q.prefix(8)), Array("AMIQ".utf8) + [2, 0, 0, 0])
         XCTAssertEqual(q.subdata(in: 8..<24), nonce)
         XCTAssertNotEqual(Discovery.nonce(), Discovery.nonce())
     }
@@ -49,23 +50,38 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertFalse(a.proves(token: "geheim"))
         var named = data(withToken)
         named[named.count - 1] ^= 1                 // another name
-        XCTAssertFalse(try XCTUnwrap(Discovery.answer(named, nonce: nonce, host: "h")).proves(token: "geheim"))
+        XCTAssertFalse(try XCTUnwrap(Discovery.answer(named, nonce: nonce, host: "10.0.0.5")).proves(token: "geheim"))
+    }
+
+    func testAnAnswerHandedOnFromAnotherAddressIsDropped() {
+        // The real agent's answer, word for word, but arriving from somebody
+        // who passed the question on and wants to be taken for the agent.
+        XCTAssertNil(Discovery.answer(data(withToken), nonce: nonce, host: "10.0.0.66"))
+        XCTAssertNil(Discovery.answer(data(withToken), nonce: nonce, host: "not an address"))
+        // Writing his own address into it does not help: the signature covers it.
+        var forged = data(withToken)
+        forged[31] = 66
+        XCTAssertEqual(Discovery.answer(forged, nonce: nonce, host: "10.0.0.66")?.proves(token: "geheim"), false)
+        // An agent that could not tell its address is taken by nobody.
+        var blank = data(withToken)
+        blank.replaceSubrange(28..<32, with: [0, 0, 0, 0])
+        XCTAssertNil(Discovery.answer(blank, nonce: nonce, host: "10.0.0.5"))
     }
 
     func testWhatIsNotAnAnswerToThisQuestionIsDropped() {
         let d = data(withToken)
         var other = nonce; other[0] ^= 1
-        XCTAssertNil(Discovery.answer(d, nonce: other, host: "h"))          // an old answer played again
-        XCTAssertNil(Discovery.answer(d.dropLast(), nonce: nonce, host: "h"))
-        XCTAssertNil(Discovery.answer(d + Data([0]), nonce: nonce, host: "h"))
-        XCTAssertNil(Discovery.answer(Discovery.question(nonce: nonce), nonce: nonce, host: "h"))
-        XCTAssertNil(Discovery.answer(Data(), nonce: nonce, host: "h"))
+        XCTAssertNil(Discovery.answer(d, nonce: other, host: "10.0.0.5"))          // an old answer played again
+        XCTAssertNil(Discovery.answer(d.dropLast(), nonce: nonce, host: "10.0.0.5"))
+        XCTAssertNil(Discovery.answer(d + Data([0]), nonce: nonce, host: "10.0.0.5"))
+        XCTAssertNil(Discovery.answer(Discovery.question(nonce: nonce), nonce: nonce, host: "10.0.0.5"))
+        XCTAssertNil(Discovery.answer(Data(), nonce: nonce, host: "10.0.0.5"))
     }
 
     func testAnEntryFollowsOnlyTheOneAgentThatProvesItsToken() throws {
         let mine = try XCTUnwrap(Discovery.answer(data(withToken), nonce: nonce, host: "10.0.0.5"))
         var twin = mine; twin.host = "10.0.0.9"
-        let open = try XCTUnwrap(Discovery.answer(data(withoutToken), nonce: nonce, host: "10.0.0.7"))
+        var open = try XCTUnwrap(Discovery.answer(data(withoutToken), nonce: nonce, host: "10.0.0.5")); open.host = "10.0.0.7"
 
         XCTAssertEqual(Discovery.successor(token: "geheim", port: 7848, in: [open, mine])?.host, "10.0.0.5")
         XCTAssertEqual(Discovery.successor(token: "geheim", port: 7848, in: [mine, mine])?.host, "10.0.0.5")
