@@ -646,6 +646,33 @@ def serve(host: str = "127.0.0.1", port: int = 7846, root: str = ROOT,
     return srv, t
 
 
+def serve_discovery(host: str, udp_port: int, port: int, token: str = "",
+                    name: str = "fake"):
+    """Answer discovery questions on a UDP port, as an agent from 0.22 does,
+    announcing `port`. Returns the socket; close it to stop."""
+    import socket
+    from amiga import disco_answer
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((host, udp_port))
+
+    def run() -> None:
+        while True:
+            try:
+                data, addr = s.recvfrom(512)
+            except OSError:
+                return                      # closed
+            answer = disco_answer(data, token, port, 0, "0.22.0", name)
+            if answer:
+                try:
+                    s.sendto(answer, addr)
+                except OSError:
+                    return
+
+    threading.Thread(target=run, daemon=True).start()
+    return s
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Fake amiagent for testing amimcp.")
     ap.add_argument("--host", default="127.0.0.1")

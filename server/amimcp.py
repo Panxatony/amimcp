@@ -1302,14 +1302,24 @@ def build_client() -> Amiga:
             token = str(node.get("token", ""))
     if not host:
         log("Neither AMIGA_HOST nor a known AMIGA_NODE is set — every tool call "
-            "will fail until one is.")
-    return Amiga(
+            "will fail until one is. AMIGA_HOST=auto finds an agent from 0.22 by itself.")
+    scan = [t.strip() for t in os.environ.get("AMIGA_SCAN", "").split(",") if t.strip()]
+    ami = Amiga(
         host=host or "0.0.0.0",
         port=int(port),
         token=token,
         timeout=float(os.environ.get("AMIGA_TIMEOUT", "30")),
         client=default_client_name(),
+        scan=scan or None,
     )
+    if ami.auto:
+        # Ask now, so that a missing Amiga is said at the start and not at the
+        # first tool call.
+        if ami.discover(force=True):
+            log(f"AMIGA_HOST=auto: {ami.searched}")
+        else:
+            log(f"AMIGA_HOST=auto: {ami.searched}; asking again at the first tool call.")
+    return ami
 
 
 def default_client_name() -> str:
@@ -1331,7 +1341,7 @@ def default_client_name() -> str:
 
 def probe(ami: Amiga) -> int:
     """Connectivity check that bypasses MCP entirely."""
-    print(f"Probing amiagent at {ami.host}:{ami.port} ...")
+    print(f"Probing amiagent at {ami.host or '(not found)'}:{ami.port} ...")
     try:
         print("  ping:", ami.ping().strip())
         info = ami.system_info()
@@ -1348,7 +1358,7 @@ def main() -> int:
     ami = build_client()
     if "--probe" in sys.argv:
         return probe(ami)
-    log(f"serving MCP over stdio; Amiga at {ami.host}:{ami.port}")
+    log(f"serving MCP over stdio; Amiga at {ami.host or '(not found yet)'}:{ami.port}")
     Server(ami).run()
     return 0
 

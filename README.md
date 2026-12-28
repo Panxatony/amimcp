@@ -382,11 +382,34 @@ than a client one.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AMIGA_HOST` | *(required)* | The Amiga's IP address or hostname |
+| `AMIGA_HOST` | *(required)* | The Amiga's IP address or hostname, or `auto` to find it on the network (see below) |
+| `AMIGA_SCAN` | *(local broadcast)* | With `auto`: where to ask, comma-separated — single addresses or broadcast addresses, e.g. `10.0.5.20` for an Amiga behind a router |
 | `AMIGA_PORT` | `7846` | Port `amiagent` listens on |
 | `AMIGA_TOKEN` | *(none)* | Must match the agent's `TOKEN=` |
 | `AMIGA_TIMEOUT` | `30` | Default per-request timeout, seconds |
 | `AMIGA_CLIENT` | `<folder>-<pid>` | This server's name for leases (`amiga_claim`) and in `ENV:amiagent.prio` |
+
+### Finding the Amiga automatically
+
+An Amiga on DHCP does not keep its address. With `AMIGA_HOST=auto` the server
+asks the network who is there: one UDP packet to the broadcast address, which
+every agent from 0.22 answers with its ports, version and name, signed with its
+token (`PROTOCOL.md`, "Discovery"). The server takes the agent whose signature
+matches `AMIGA_TOKEN`. The token is not sent for this, and an agent with another
+token, or something that only looks like an agent, is not taken.
+
+- The port comes with the answer, so `AMIGA_PORT` does not have to be right.
+- It asks at startup, and again when the address it found stops answering, at
+  most every ten seconds.
+- If several agents hold the token, it takes none and names them: set
+  `AMIGA_HOST` to the one you mean. Give each Amiga its own token and this
+  cannot happen.
+- Without `AMIGA_TOKEN` it takes an agent that runs without a token, if there is
+  exactly one.
+- Agents before 0.22, and agents started with `NODISCOVER`, do not answer. Give
+  them a fixed `AMIGA_HOST`.
+- A broadcast stops at a router. `AMIGA_SCAN` asks the addresses you name
+  instead.
 
 ## Security — read this before opening the port
 
