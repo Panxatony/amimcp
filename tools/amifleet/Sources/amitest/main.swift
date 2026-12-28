@@ -17,6 +17,24 @@ import Foundation
 import AmigaKit
 
 let args = CommandLine.arguments
+
+// discover mode: ask who is there (agent 0.22). Usage:
+//   amitest discover [address] [udp-port]
+// Without an address the question goes to every network of this Mac. With
+// AMIGA_TOKEN in the environment each answer is checked against that token.
+if args.count >= 2, args[1] == "discover" {
+    let targets = args.count >= 3 ? [args[2]] : nil
+    let port = args.count >= 4 ? UInt16(args[3]) ?? Discovery.port : Discovery.port
+    let token = ProcessInfo.processInfo.environment["AMIGA_TOKEN"] ?? ""
+    let found = Discovery.ask(targets: targets, port: port)
+    print("asked \((targets ?? Discovery.broadcastAddresses()).joined(separator: ", ")) on UDP \(port): \(found.count) answer(s)")
+    for a in found {
+        let proof = token.isEmpty ? (a.hasToken ? "token set" : "no token")
+                                  : (a.proves(token: token) ? "proves the token" : "does NOT prove the token")
+        print("  \(a.host):\(a.port)  amiagent \(a.version)  name \"\(a.name)\"  tls \(a.tlsPort.map(String.init) ?? "-")  \(proof)")
+    }
+    exit(found.isEmpty ? 1 : 0)
+}
 guard args.count >= 2 else {
     FileHandle.standardError.write(Data("usage: amitest <host> [token] [shot <file.ppm>]\n".utf8))
     exit(2)

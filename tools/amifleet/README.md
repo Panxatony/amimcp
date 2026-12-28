@@ -20,8 +20,14 @@ In English and German.
   uptime and a curve of the CPU load (agent 0.18+; can be switched off in Settings). A machine that drops offline keeps
   showing its last good report, greyed. If you like, macOS notifies you when an Amiga stops
   answering and when it is back (Settings, off by default).
-- **Scan LAN** — sweeps the /24 of your first configured machine for port 7846
-  and adds every agent it finds.
+- **Scan LAN** — asks the network who is there and adds every agent that answers,
+  on whatever port it listens, under the name the Amiga has (agent 0.22+). For
+  older agents it then tries port 7846 on every address of this Mac's /24(s).
+- **A new address** — an Amiga on DHCP may come back under another address. When a
+  machine stops answering, amifleet asks the network every half minute; if exactly
+  one agent proves that it holds the token of that entry, on the entry's port, the
+  entry gets the new address. The token is not sent for this. Needs agent 0.22 and
+  a token; two Amigas sharing one token are left alone.
 - **Report** — the full `INFO` report and the drives, with how full they are.
 - **Shell** — runs AmigaDOS commands through `EXEC` and shows the return code and captured output.
 - **Live screen** ("Screen") — the machine's frontmost screen (or one behind it, view only), refreshed the way
@@ -84,8 +90,9 @@ machine; a person using amifleet never touches it.
 
 A fresh launch starts empty. Two ways in:
 
-- **Scan my network** — sweeps this Mac's own subnet(s) for agents on port 7846
-  and adds every one it finds (including token-protected ones). You give it the
+- **Scan my network** — asks this Mac's network(s) who is there (agent 0.22+, any
+  port) and then tries port 7846 on every address for older agents. It adds every
+  one it finds (including token-protected ones). You give it the
   token your agents use so it can talk to them.
 - **Add a machine…** — type a host, port and token by hand (for a machine on
   another subnet, or reached through a port-forward like a local FS-UAE).

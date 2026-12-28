@@ -456,12 +456,14 @@ struct ScanSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(t("Scan for Amigas", "Amigas suchen")).font(theme.font(13)).bold()
             Text(t("""
-                 Sweeps this Mac's local network for agents on port 7846.
+                 Asks this Mac's local network who is there (agents from 0.22 answer,
+                 on any port) and then tries port 7846 on every address for older ones.
                  Enter the token your agents use so amifleet can talk to them —
                  leave it blank if they run without one.
                  """, """
-                 Durchsucht das lokale Netzwerk dieses Macs nach Agenten auf Port 7846.
-                 Gib das Token deiner Agenten ein, damit amifleet mit ihnen sprechen
+                 Fragt im lokalen Netzwerk dieses Macs, wer da ist (Agenten ab 0.22
+                 antworten, auf jedem Port), und probiert danach für ältere Port 7846
+                 auf jeder Adresse. Gib das Token deiner Agenten ein, damit amifleet mit ihnen sprechen
                  kann. Laufen sie ohne Token, lass das Feld leer.
                  """))
                 .font(theme.font(11)).foregroundColor(theme.secondaryText)

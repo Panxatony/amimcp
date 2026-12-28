@@ -284,6 +284,7 @@ final class Fleet: ObservableObject {
                 keepLease(id, merged)
             }
         }
+        findMoved()
     }
 
     // ---- after a crash ---------------------------------------------------
@@ -350,10 +351,42 @@ final class Fleet: ObservableObject {
 
     // ---- discovery -------------------------------------------------------
 
-    /// Sweep this Mac's own /24(s) for agents on port 7846, tagging each with
-    /// `token`. Detects both open agents and token-protected ones (a protected
-    /// agent answers a token-less PING with AUTH_REQUIRED, which is still a
-    /// positive ID — we just apply the user's token to the entry we add).
+    /// An Amiga that has stopped answering may have a new address (DHCP). Ask
+    /// the network who is there; if exactly one agent proves the token of an
+    /// entry, on its port, the entry follows it. Agents before 0.22 do not
+    /// answer, and an entry without a token has nothing to be known by.
+    private var askedAround = Date.distantPast
+    private var askingAround = false
+    static let askAroundEvery: TimeInterval = 30
+
+    private func findMoved() {
+        let lost = machines.filter { status[$0.id]?.online == false && !$0.token.isEmpty }
+        guard !lost.isEmpty, !askingAround, Date().timeIntervalSince(askedAround) >= Self.askAroundEvery else { return }
+        askedAround = Date()
+        askingAround = true
+        Task {
+            let answers = await Task.detached { Discovery.ask() }.value
+            askingAround = false
+            var changed = false
+            for m in lost {
+                guard let i = machines.firstIndex(where: { $0.id == m.id }), status[m.id]?.online == false,
+                      machines[i].host == m.host, machines[i].port == m.port,
+                      let now = Discovery.successor(token: m.token, port: m.port, in: answers),
+                      now.host != m.host,
+                      !machines.contains(where: { $0.host == now.host && $0.port == now.port }) else { continue }
+                machines[i].host = now.host
+                changed = true
+            }
+            if changed { save(); refreshNow() }
+        }
+    }
+
+    /// Look for agents on this Mac's networks, tagging each with `token`.
+    /// First by asking (agent 0.22): one packet, any port, and the agent says
+    /// its name. Then, for older agents, by trying port 7846 on every address
+    /// of the /24(s). That finds both open agents and token-protected ones (a
+    /// protected agent answers a token-less PING with AUTH_REQUIRED, which is
+    /// still a positive ID — we just apply the user's token to the entry).
     func scan(token: String) {
         guard !scanning else { return }
         let hosts = Self.localSubnets().flatMap { base in (1...254).map { "\(base).\($0)" } }
@@ -361,9 +394,15 @@ final class Fleet: ObservableObject {
         scanning = true
         Task {
             var found: [Machine] = []
+            let answers = await Task.detached { Discovery.ask() }.value
+            for a in answers {
+                found.append(Machine(name: a.name.isEmpty ? "amiga @ \(a.host)" : a.name,
+                                     host: a.host, port: a.port, token: token))
+            }
+            let answered = Set(answers.filter { $0.port == 7846 }.map(\.host))
             let maxInFlight = 48        // bound concurrent sockets on blocking I/O
             await withTaskGroup(of: (String, Bool).self) { group in
-                var it = hosts.makeIterator()
+                var it = hosts.filter { !answered.contains($0) }.makeIterator()
                 func launch() -> Bool {
                     guard let host = it.next() else { return false }
                     group.addTask {
@@ -382,8 +421,8 @@ final class Fleet: ObservableObject {
                     _ = launch()
                 }
             }
-            let known = Set(machines.map(\.host))
-            for m in found.sorted(by: { $0.host < $1.host }) where !known.contains(m.host) {
+            for m in found.sorted(by: { $0.host.compare($1.host, options: .numeric) == .orderedAscending })
+            where !machines.contains(where: { $0.host == m.host && $0.port == m.port }) {
                 machines.append(m)
             }
             save()

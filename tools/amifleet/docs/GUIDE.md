@@ -68,9 +68,19 @@ The first launch is empty:
 
 Two ways to add machines:
 
-- **Scan my network** — sweeps your Mac's own local network for agents on port
-  7846 and adds every one it finds, including token-protected ones. Enter the
-  token your agents use so amifleet can talk to them.
+- **Scan my network** — asks your Mac's own local network who is there. Agents
+  from 0.22 answer, on whatever port they listen, and are added under the name
+  the Amiga has. For older agents amifleet then tries port 7846 on every address.
+  Token-protected agents are found too. Enter the token your agents use so
+  amifleet can talk to them.
+
+An Amiga that gets its address by DHCP may come back under another one. When a
+machine stops answering, amifleet asks the network every half minute. If exactly
+one agent proves that it holds the token of that entry, on the entry's port, the
+entry gets the new address by itself. The token is not sent for this: the agent
+signs its answer with it. This needs agent 0.22 and an entry with a token; if two
+Amigas share a token, amifleet changes nothing. An agent started with
+`NODISCOVER` does not answer.
 - **Add a machine…** — type a name, host/IP, port and token by hand. Use this
   for a machine on a different subnet, or one reached through a port-forward
   (for example a local FS-UAE mapped to `127.0.0.1`).
