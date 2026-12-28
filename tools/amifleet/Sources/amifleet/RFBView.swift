@@ -441,7 +441,7 @@ struct RFBView: View {
     @ViewBuilder private var dropOverlay: some View {
         if let target = session.dropTarget {
             Text(t("Drop \(target)", "Ablegen \(target)"))
-                .font(theme.font(12)).bold().foregroundColor(.white)
+                .font(theme.font(12)).bold().foregroundColor(.black)
                 .padding(.horizontal, 14).padding(.vertical, 7)
                 .background(theme.warning)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(theme.outline, lineWidth: 1))

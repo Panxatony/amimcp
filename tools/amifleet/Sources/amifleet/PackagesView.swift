@@ -105,7 +105,7 @@ struct PackagesView: View {
                     Text(p.id).font(theme.font(11)).lineLimit(1)
                     Spacer(minLength: 4)
                     if let new = updates?[p.id] {
-                        Text(t("update: \(new)", "Update: \(new)")).font(theme.font(9)).foregroundColor(theme.accent)
+                        Text(t("update: \(new)", "Update: \(new)")).font(theme.font(9)).foregroundColor(theme.accentText)
                             .padding(.horizontal, 4).overlay(Rectangle().stroke(theme.accent, lineWidth: 0.5))
                     }
                     Text(p.version.isEmpty ? t("unknown", "unbekannt") : p.version).font(theme.mono(11)).foregroundColor(theme.secondaryText)

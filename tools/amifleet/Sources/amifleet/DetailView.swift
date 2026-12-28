@@ -81,7 +81,7 @@ struct DetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(t("Drives", "Laufwerke")).font(theme.font(12)).bold().padding(.top, 6)
             ForEach([diskError, fillError].filter { !$0.isEmpty }, id: \.self) {
-                Text($0).font(theme.font(10)).foregroundColor(theme.error)
+                Text($0).font(theme.font(10)).foregroundColor(theme.errorText)
             }
             ForEach(disks) { d in
                 VStack(alignment: .leading, spacing: 1) {

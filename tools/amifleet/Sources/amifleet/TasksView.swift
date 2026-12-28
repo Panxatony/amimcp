@@ -72,7 +72,7 @@ struct TasksView: View {
 
     private func row(_ task: AmigaTask) -> some View {
         HStack(spacing: 8) {
-            Text("\(task.priority)").font(theme.mono(11)).foregroundColor(theme.accent).frame(width: theme.wide(36), alignment: .trailing)
+            Text("\(task.priority)").font(theme.mono(11)).foregroundColor(theme.accentText).frame(width: theme.wide(36), alignment: .trailing)
             Text(task.name).font(theme.font(11)).foregroundColor(theme.text).lineLimit(1).textSelection(.enabled)
             Spacer(minLength: 4)
             if task.name != "(unnamed)" {

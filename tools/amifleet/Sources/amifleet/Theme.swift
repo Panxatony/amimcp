@@ -41,6 +41,9 @@ enum Theme: String, CaseIterable, Identifiable {
         static let white = Color.white
         static let black = Color(red: 0, green: 0, blue: 0x22 / 255)
         static let orange = Color(red: 1, green: 0x88 / 255, blue: 0)
+        /// Orange as small text: the fourth colour reaches only 3:1 on the
+        /// blue, this lighter one 4.7:1. Areas and frames keep the real orange.
+        static let lightOrange = Color(red: 1, green: 0.78, blue: 0.45)
     }
     enum WB3 {
         static let gray = Color(red: 0.66, green: 0.66, blue: 0.66)
@@ -49,6 +52,10 @@ enum Theme: String, CaseIterable, Identifiable {
         static let lightEdge = Color.white
         static let darkEdge = Color(red: 0.22, green: 0.22, blue: 0.22)
         static let amber = Color(red: 1.0, green: 0.72, blue: 0.2)
+        // Dark enough to be read as small text on the gray: 4.6:1, 4.7:1, 5:1.
+        static let red = Color(red: 0.5, green: 0, blue: 0)
+        static let brown = Color(red: 0.36, green: 0.19, blue: 0)
+        static let darkBlue = Color(red: 0, green: 0.2, blue: 0.5)
     }
 
     private func pick(_ wb1: Color, _ wb3: Color, _ mac: Color) -> Color {
@@ -67,11 +74,18 @@ enum Theme: String, CaseIterable, Identifiable {
     var secondaryText: Color { pick(WB1.white.opacity(0.75), WB3.darkEdge, .secondary) }
     var accent: Color { pick(WB1.orange, WB3.blue, .accentColor) }
     var disabled: Color { pick(WB1.white.opacity(0.5), WB3.darkGray, Color(nsColor: .tertiaryLabelColor)) }
-    var error: Color { pick(WB1.orange, .red, .red) }
+    var error: Color { pick(WB1.orange, WB3.red, .red) }
+    /// An area that warns, with black text on it.
     var warning: Color { pick(WB1.orange, WB3.amber, .orange) }
-    /// The filled part of a bar, by how full it is.
+    // The same three as small text: at least 4.5:1 against the window.
+    var errorText: Color { pick(WB1.lightOrange, WB3.red, .red) }
+    var warningText: Color { pick(WB1.lightOrange, WB3.brown, .orange) }
+    var accentText: Color { pick(WB1.lightOrange, WB3.darkBlue, .accentColor) }
+    /// The filled part of a bar, by how full it is: at least 3:1 against what
+    /// it lies on.
     func gauge(_ part: Double) -> Color {
-        part >= 0.97 ? error : part >= 0.9 ? warning : pick(WB1.white, WB3.blue, .accentColor)
+        part >= 0.97 ? error : part >= 0.9 ? pick(WB1.orange, WB3.brown, .orange)
+                                           : pick(WB1.white, WB3.darkBlue, .accentColor)
     }
     /// A heading inside a list.
     var section: Color { pick(WB1.black.opacity(0.35), WB3.darkGray.opacity(0.25), Color.primary.opacity(0.06)) }

@@ -200,7 +200,7 @@ struct EmptyFleetView: View {
         VStack(spacing: 14) {
             Spacer()
             Image(systemName: "desktopcomputer").font(.system(size: 48)).accessibilityHidden(true)
-                .foregroundColor(theme.accent)
+                .foregroundColor(theme.accentText)
             Text(t("No machines yet", "Noch keine Rechner")).font(theme.font(15)).bold()
             Text(t("""
                  amifleet talks straight to the amiagent daemon on each Amiga —
@@ -289,32 +289,32 @@ struct MachineTile: View {
                         }
                     }
                     if status.online, let lease = status.lease, lease.blocksUs {
-                        Text(leaseText(lease)).font(theme.font(10)).foregroundColor(theme.error)
+                        Text(leaseText(lease)).font(theme.font(10)).foregroundColor(theme.errorText)
                             .lineLimit(2)
                             .wholeText(leaseText(lease) + "\n" + t("Shell, screen and files are refused until then.",
                                     "Shell, Bildschirm und Dateien sind bis dahin gesperrt."))
                     }
                     if status.online, let lease = status.lease, !lease.blocksUs, let ours = ownLeaseText(lease) {
-                        Text(ours).font(theme.font(10)).foregroundColor(theme.accent).lineLimit(2)
+                        Text(ours).font(theme.font(10)).foregroundColor(theme.accentText).lineLimit(2)
                             .wholeText(ours + "\n" + t("Other programs are refused meanwhile. Give it up in the Amiga menu.",
                                     "Andere Programme werden so lange abgewiesen. Freigeben im Menü Amiga."))
                     }
                     if let why = fleet.leaseTrouble[machine.id] {
                         Text(t("Not reserved: \(why)", "Nicht reserviert: \(why)")).font(theme.font(10))
-                            .foregroundColor(theme.error).lineLimit(2)
+                            .foregroundColor(theme.errorText).lineLimit(2)
                             .wholeText(t("Not reserved: \(why)", "Nicht reserviert: \(why)"))
                     }
                     if status.online { BusyNote(host: machine.host) }
                     if status.crashUnseen, let last = status.last {
                         Button { openWindow(id: "crash", value: machine.id) } label: {
-                            Text(crashText(last)).font(theme.font(10)).foregroundColor(theme.error)
+                            Text(crashText(last)).font(theme.font(10)).foregroundColor(theme.errorText)
                                 .underline().lineLimit(2).multilineTextAlignment(.leading)
                         }
                         .buttonStyle(.plain)
                         .help(t("Show what is known about it", "Zeigen, was darüber bekannt ist"))
                     }
                     if !status.online, let err = status.lastError {
-                        Text(err).font(theme.font(10)).foregroundColor(theme.error)
+                        Text(err).font(theme.font(10)).foregroundColor(theme.errorText)
                             .lineLimit(2).wholeText(err)
                     }
                 }

@@ -40,7 +40,7 @@ struct BootView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 if busy { Text(t("Reading the startup files…", "Lese die Startdateien…")).foregroundColor(theme.text) }
-                else if !error.isEmpty { Text(error).foregroundColor(theme.error) }
+                else if !error.isEmpty { Text(error).foregroundColor(theme.errorText) }
                 else if let root { Text(summary(root)).foregroundColor(theme.text) }
                 Text(t("This is what the startup files say, not a record of the last boot. Which branch of an If ran is not recorded anywhere.",
                        "Das steht in den Startdateien, es ist kein Protokoll des letzten Starts. Welcher Zweig eines If lief, ist nirgends festgehalten."))
@@ -77,13 +77,13 @@ struct BootView: View {
             .buttonStyle(.plain).foregroundColor(theme.text)
             .opacity(s.children.isEmpty ? 0 : 1).disabled(s.children.isEmpty)
             .accessibilityLabel(closed.contains(s.id) ? t("Expand", "Aufklappen") : t("Collapse", "Zuklappen"))
-            Image(systemName: symbol(s.kind)).font(.system(size: 10)).foregroundColor(theme.accent).frame(width: 14)
+            Image(systemName: symbol(s.kind)).font(.system(size: 10)).foregroundColor(theme.accentText).frame(width: 14)
                 .accessibilityHidden(true)
             Text(s.text).font(theme.mono(11)).bold(s.kind == .script)
                 .foregroundColor(s.kind == .condition || s.kind == .flow ? theme.secondaryText : theme.text)
                 .lineLimit(1).truncationMode(.tail).help(s.text)
             if s.background { badge(t("background", "Hintergrund"), theme.secondaryText) }
-            if s.running { badge(t("running", "läuft"), theme.accent) }
+            if s.running { badge(t("running", "läuft"), theme.accentText) }
             if let why = s.trouble { badge(explain(why), [.skipped, .empty, .iconOnly].contains(why) ? theme.secondaryText : theme.error) }
             Spacer(minLength: 0)
         }

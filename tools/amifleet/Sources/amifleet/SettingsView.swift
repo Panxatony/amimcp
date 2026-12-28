@@ -62,7 +62,7 @@ struct SettingsView: View {
                 } else if notify, notifyAllowed == false {
                     Text(t("macOS does not let amifleet show notifications. Allow them in System Settings → Notifications → amifleet.",
                            "macOS lässt amifleet keine Mitteilungen zeigen. Erlaube sie in den Systemeinstellungen → Mitteilungen → amifleet."))
-                        .font(theme.font(10)).foregroundColor(theme.error)
+                        .font(theme.font(10)).foregroundColor(theme.errorText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

@@ -100,7 +100,7 @@ struct CrashView: View {
             if last.stateFailed {
                 Text(t("The agent could not write \(last.stateFile ?? "") and has given up.",
                        "Der Agent konnte \(last.stateFile ?? "") nicht schreiben und hat es aufgegeben."))
-                    .foregroundColor(theme.error)
+                    .foregroundColor(theme.errorText)
             } else if let file = last.stateFile {
                 Text(t("States go to \(file) every \(last.every ?? 60) s.", "Zustände gehen alle \(last.every ?? 60) s nach \(file)."))
                     .foregroundColor(theme.secondaryText)

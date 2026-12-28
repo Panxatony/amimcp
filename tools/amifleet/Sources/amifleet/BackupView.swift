@@ -489,7 +489,7 @@ struct BackupView: View {
         }
         if !state.manifest.failed.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                Text(t("Could not be read", "Nicht lesbar")).bold().foregroundColor(theme.error)
+                Text(t("Could not be read", "Nicht lesbar")).bold().foregroundColor(theme.errorText)
                 ForEach(state.manifest.failed.keys.sorted(), id: \.self) { path in
                     Text("\(path): \(state.manifest.failed[path] ?? "")").textSelection(.enabled)
                 }

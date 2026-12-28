@@ -52,12 +52,12 @@ struct ShellView: View {
                         ForEach(transcript) { e in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("> \(e.command)").font(theme.mono(11)).bold()
-                                    .foregroundColor(theme.accent)
+                                    .foregroundColor(theme.accentText)
                                 Text(e.output.isEmpty ? t("(no output)", "(keine Ausgabe)") : e.output)
                                     .font(theme.mono(11)).foregroundColor(theme.text)
                                     .textSelection(.enabled)
                                 if let rc = e.rc, rc != 0 {
-                                    Text("rc \(rc)").font(theme.font(10)).foregroundColor(theme.error)
+                                    Text("rc \(rc)").font(theme.font(10)).foregroundColor(theme.errorText)
                                 }
                             }
                             .id(e.id)

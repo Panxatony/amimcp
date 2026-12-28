@@ -7,6 +7,8 @@ import AmigaKit
 /// waiting for a command or a script to end (see AmigaKit's Busy).
 struct BusyNote: View {
     let host: String
+    /// On the coloured side panel, where the warning colour would not show.
+    var onSidebar = false
     @Environment(\.theme) private var theme
     @Environment(\.language) private var t
     @State private var waiting = false
@@ -16,7 +18,7 @@ struct BusyNote: View {
             if waiting {
                 Text(t("The Amiga is busy with a command or a script. The request waits and is answered afterwards.",
                        "Der Amiga ist mit einem Befehl oder Skript beschäftigt. Die Anfrage wartet und wird danach beantwortet."))
-                    .font(theme.font(10)).foregroundColor(theme.warning)
+                    .font(theme.font(10)).bold(onSidebar).foregroundColor(onSidebar ? theme.sidebarText : theme.warningText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

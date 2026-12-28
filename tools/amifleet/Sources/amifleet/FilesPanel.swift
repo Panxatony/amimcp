@@ -598,7 +598,7 @@ struct FilesPanel: View {
             .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 2).opacity(dropping && model.canUpload ? 1 : 0)
                 .allowsHitTesting(false))
 
-            BusyNote(host: model.client.host)
+            BusyNote(host: model.client.host, onSidebar: true)
             if let note = model.transfer {
                 // The bar says what is going on; the line below would repeat
                 // it, or still show what came before.

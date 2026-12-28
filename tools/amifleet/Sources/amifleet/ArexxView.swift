@@ -171,7 +171,7 @@ struct ArexxView: View {
                 }
                 .padding(.top, 10)
                 if !portError.isEmpty {
-                    Text(portError).font(theme.font(10)).foregroundColor(theme.error).padding(.horizontal, 6)
+                    Text(portError).font(theme.font(10)).foregroundColor(theme.errorText).padding(.horizontal, 6)
                 }
                 ForEach(shownPorts, id: \.self) { p in
                     row(p) { open("", SavedScript.template(port: p)) }
