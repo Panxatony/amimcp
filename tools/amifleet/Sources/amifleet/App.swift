@@ -15,6 +15,9 @@ struct AmifleetApp: App {
         Window("amifleet — Amiga fleet", id: "fleet") {
             FleetView()
                 .environmentObject(fleet)
+                // Wide enough for the name, the count and the three buttons in
+                // a Workbench title bar, in German too.
+                .frame(minWidth: 640, minHeight: 300)
                 .themedWindow()
         }
         .defaultSize(width: 720, height: 420)
@@ -44,6 +47,9 @@ struct AmifleetApp: App {
             if let m = fleet.machine(id) {
                 ScreenView(machine: m)
                     .environmentObject(fleet)
+                    // The Workbench title bar holds two menus, a button and
+                    // three switches: narrower, their labels break or are cut.
+                    .frame(minWidth: 880, minHeight: 340)
                     .themedWindow()
             }
         }
@@ -53,6 +59,7 @@ struct AmifleetApp: App {
             if let m = fleet.machine(id) {
                 RFBView(machine: m)
                     .environmentObject(fleet)
+                    .frame(minWidth: 640, minHeight: 340)
                     .themedWindow()
             }
         }
