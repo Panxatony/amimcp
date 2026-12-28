@@ -94,6 +94,12 @@ final class RFBSession: ObservableObject {
 
     func retry() { Task { await bringUp() } }
 
+    /// What AmiVNC printed when it was started, if it is not serving.
+    @MainActor private func startupTrouble() async -> String? {
+        guard phase != .streaming else { return nil }
+        return await VNCLauncher.startupMessage(machine.client, fast: fast)
+    }
+
     private func launchAndStream() async {
         phase = .starting; statusLine = Language.t("starting AmiVNC…", "starte AmiVNC…")
         let password = VNCLauncher.password(for: machine)
@@ -142,9 +148,18 @@ final class RFBSession: ObservableObject {
                 }
             }
         } catch {
+            // A server that gave up when it was started has said why.
+            let said = await startupTrouble()
             await MainActor.run {
-                self.phase = .offline(error.localizedDescription)
-                self.statusLine = "offline: \(error.localizedDescription)"
+                if let said {
+                    let why = Language.t("AmiVNC did not start:\n\(said)\n\nThe Screen window shows this Amiga without AmiVNC.",
+                                         "AmiVNC ist nicht gestartet:\n\(said)\n\nDas Bildschirm-Fenster zeigt diesen Amiga auch ohne AmiVNC.")
+                    self.phase = .offline(why)
+                    self.statusLine = Language.t("AmiVNC did not start", "AmiVNC ist nicht gestartet")
+                } else {
+                    self.phase = .offline(error.localizedDescription)
+                    self.statusLine = "offline: \(error.localizedDescription)"
+                }
             }
         }
     }

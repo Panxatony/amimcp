@@ -44,6 +44,21 @@ enum VNCLauncher {
         try? store.delete(id)
         unsaved[id] = nil
     }
+    /// Where the server started for `port` writes what it has to say.
+    static func log(_ port: Int) -> String { "T:amifleet-vnc-\(port).log" }
+
+    /// What AmiVNC said when it was started and did not stay: "Cannot open
+    /// cybergraphics.library" on an Amiga without a graphics card system, for
+    /// one. Nil when it said nothing, or still runs and holds the file.
+    static func startupMessage(_ client: AmigaClient, fast: Bool) async -> String? {
+        try? await Task.sleep(nanoseconds: 700_000_000)      // let it finish writing
+        guard let (rc, out) = try? await client.exec("Type \(log(activePort(fast: fast)))", deadline: 15), rc == 0 else { return nil }
+        // Run's own line is no reason.
+        let text = out.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("[CLI ") }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : String(text.prefix(300))
+    }
+
     static let port = 5900          // full colour (native depth)
     static let fastPort = 5901      // "Fast": AmiVNC -a, BGR233 = 1 byte/pixel
 
@@ -102,7 +117,12 @@ enum VNCLauncher {
         //    Full colour and fast use separate ports because AmiVNC can't be
         //    stopped remotely to switch flags on one port.
         let p = activePort(fast: fast)
-        _ = try? await client.exec("Run >NIL: <NIL: \(exe) -s\(p)\(fast ? " -a" : "")", deadline: 10)
+        //    What it prints goes to a file: if it gives up at once, that is
+        //    the only place its reason is to be found.
+        _ = try? await client.exec("Delete >NIL: \(log(p)) QUIET", deadline: 10)
+        //    The file is named behind the program: before it, it would only
+        //    catch Run's own "[CLI 4]".
+        _ = try? await client.exec("Run >NIL: <NIL: \(exe) >\(log(p)) <NIL: -s\(p)\(fast ? " -a" : "")", deadline: 10)
         return Result(ok: true, message: Language.t("AmiVNC is serving :\(p).", "AmiVNC läuft auf :\(p)."))
     }
 }

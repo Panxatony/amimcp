@@ -462,6 +462,7 @@ Network** permission — allow it, or the app can't see your Amigas.
 | Orange bar "Tokens: Keychain: …" | macOS refused access to the saved tokens. Unlock the keychain or allow access, then restart amifleet. |
 | **Scan** finds nothing | Your Mac's firewall may block it, or the Amigas are on a different subnet than the Mac — use **Add a machine…** with the exact IP. |
 | Live screen is slow / multi-second frames | Expected for a large RTG desktop over a ~1 MB/s link when much of the screen changes. Use **Pause** when you don't need updates; a smaller screen mode captures far faster. |
+| VNC window says "AmiVNC did not start" and "Cannot open cybergraphics.library" | The AmiVNC that amipkg installs needs a graphics card system (Picasso96 or CyberGraphX) on the Amiga, also for native screens. Use **Screen** instead, which needs no AmiVNC, or install Picasso96. |
 | Live screen stands still, "Files are being transferred" at the bottom | A file is going to that Amiga, or a backup is running. Keys and picture come through between its pieces; wait for the upload, nothing is lost. |
 | Live screen says "capture failed" | The agent is older than 0.5.0, or the screen mode can't be captured (needs OS 3.0+; colour needs `cybergraphics.library`). |
 | Clicks in a game do nothing | That program tracks the mouse directly and can't be driven remotely (see §7). |
