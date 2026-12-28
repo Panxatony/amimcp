@@ -212,6 +212,59 @@ commands that work rather than wait are not interrupted: a second connection
 waits for their end. A client served beside a long request has two seconds to
 send its command and to take the answer, so that it cannot hold that request up.
 
+## Discovery (0.22)
+
+Apart from everything else in this file: a client that does not know the
+Amiga's address can ask over **UDP port 7846**, whatever `PORT` the agent
+listens on. One packet to the broadcast address reaches every agent on the
+network; one to a single address asks that machine. The agent answers the
+sender with one packet.
+
+Question, **at least 128 bytes**, the rest zero:
+
+| Offset | Bytes | Content |
+|---|---|---|
+| 0 | 4 | `AMIQ` |
+| 4 | 1 | format, `1` |
+| 5 | 3 | zero |
+| 8 | 16 | a number the client made up for this question |
+
+Answer, at most 128 bytes:
+
+| Offset | Bytes | Content |
+|---|---|---|
+| 0 | 4 | `AMIA` |
+| 4 | 1 | format, `1` |
+| 5 | 1 | flags: `1` a token is set, `2` the TLS port is open |
+| 6 | 2 | the agent's port, high byte first |
+| 8 | 2 | its TLS port, or 0 |
+| 10 | 1 | length of the version |
+| 11 | 1 | length of the name |
+| 12 | 16 | the number from the question |
+| 28 | 32 | HMAC-SHA-256, see below |
+| 60 | | the version (`0.22.0`), then the name (what the TCP/IP stack calls the machine; may be empty) |
+
+The HMAC is keyed with the agent's token (an empty key without one) and runs
+over the text `amiagent-discovery-1`, bytes 0 to 27 of the answer, the version
+and the name. A client that knows the token computes the same and so knows
+that the answer comes from an agent holding it, for this question and no
+other. **The token is not sent.** An answer whose HMAC does not match is an
+agent with another token, or not an agent.
+
+- A question shorter than 128 bytes is not answered, so nobody gets more back
+  than was sent.
+- At most 20 answers a second.
+- Answers come while a long request runs, too.
+- Only one agent on a machine can have the port. A second one takes it over
+  within half a minute once the first has ended.
+- `NODISCOVER` switches all of this off.
+
+What it does not do: anyone who can ask gets an HMAC to try tokens against at
+leisure, so a short token can be found that way. Without TLS the token crosses
+the network in the clear anyway; with TLS this is one more thing to weigh, and
+the reason for `NODISCOVER`. Two machines with the same token cannot be told
+apart by it. Broadcasts stop at routers.
+
 ## `LOAD` (0.18)
 
 ```
@@ -354,6 +407,7 @@ Shell arguments or tool types, same names:
 - `CX_PRIORITY=<n>` is the commodity priority.
 - `STATE=<file>` writes down how the machine is doing, for `LAST` after a crash
   (0.19). `STATEEVERY=<s>` is how often, 60 by default and 10 at least.
+- `NODISCOVER` does not answer discovery questions (0.22), see above.
 
 ## Statuses (response `code`)
 

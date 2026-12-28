@@ -171,7 +171,13 @@ Options: `PORT/N` (default 7846), `TOKEN/K`, `QUIET/S`, `VERBOSE/S`,
 `WAITNET/N/K` (keep trying for a TCP/IP stack that comes up later, in seconds),
 `CX_PRIORITY/N/K` (its priority as a commodity), `STATE/K` and `STATEEVERY/N/K`
 (a small file that says how the machine was doing before a crash, and how often
-to write it; off unless given).
+to write it; off unless given), `NODISCOVER/S`.
+
+From 0.22 the agent can be **found on the network**: it answers a question sent
+by UDP to port 7846, also as a broadcast, with its ports, version and name, and
+proves that it holds the token without sending it. That is for an Amiga whose
+address changes with DHCP. `NODISCOVER` switches it off; `PROTOCOL.md` has the
+packets and what this does not protect against.
 
 From 0.20 a client can read and set the text on the Amiga's **clipboard**
 (`CLIPGET`, `CLIPPUT`). The agent never looks at the clipboard by itself.
@@ -203,6 +209,7 @@ icon, *Icons/Information*, and edit:
 | `CX_PRIORITY=0` | commodity priority (0.17+) |
 | `STATE=Work:amiagent.state` | keep a few lines about memory and tasks for after a crash; a write to that disk every minute (0.19+) |
 | `STATEEVERY=60` | how often, in seconds (0.19+) |
+| `NODISCOVER` | do not answer when a client looks for agents on the network (0.22+) |
 | `DONOTWAIT` | for a copy of the icon in `SYS:WBStartup` — read by Workbench, not by the agent |
 
 The shipped icon carries all four already, wrapped in parentheses —

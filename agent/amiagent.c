@@ -81,13 +81,14 @@ typedef long ssize_t;
 
 #include "proto.h"
 #include "status.h"
+#include "disco.h"
 
 /* AmigaDOS version cookie. `Version amiagent` and Workbench's Information
  * window both scan the binary for this string; without it Information shows
  * "Version: ?" — which is what an icon-started agent looked like until now.
  * `used` keeps -Os from discarding a string nothing references. */
 static const char __attribute__((used)) verstag[] =
-    "$VER: amiagent " AMIAGENT_VERSION " (27.12.2026)";
+    "$VER: amiagent " AMIAGENT_VERSION " (28.12.2026)";
 
 #ifdef AMIAGENT_SSL
 #include <proto/amisslmaster.h>
@@ -5225,7 +5226,7 @@ static void serve_tls(int sock, const char *client)
 
 static const char *TEMPLATE = "PORT/N,TLSPORT/N,TOKEN/K,QUIET/S,VERBOSE/S,"
                               "STARTDELAY/N/K,WAITNET/N/K,CX_PRIORITY/N/K,"
-                              "STATE/K,STATEEVERY/N/K";
+                              "STATE/K,STATEEVERY/N/K,NODISCOVER/S";
 
 struct args {
     LONG *port;
@@ -5238,6 +5239,7 @@ struct args {
     LONG *cxpri;
     STRPTR state;
     LONG *stateevery;
+    LONG nodiscover;
 };
 
 /* Start-up timing, from the same Shell arguments or tool types as the rest.
@@ -5246,6 +5248,7 @@ struct args {
  * retrying bsdsocket.library for that many seconds instead of giving up at
  * once, for stacks that come up after the agent is launched. */
 static int g_startdelay = 0, g_waitnet = 0, g_cxpri = 0;
+static int g_nodiscover = 0;    /* NODISCOVER: do not answer on the network, see "Being found" */
 
 /* A tool type without a value ("VERBOSE") is on; one that says NO, OFF, FALSE
  * or 0 is off. MatchToolValue does the case-insensitive, |-separated compare
@@ -5305,6 +5308,7 @@ static void wb_tooltypes(struct WBStartup *wbs, int *port, int *tlsport)
             g_state_path[sizeof g_state_path - 1] = '\0';
         }
         if ((v = FindToolType(tt, (STRPTR)"STATEEVERY")) != NULL && v[0]) g_state_every = atoi((const char *)v);
+        if ((v = FindToolType(tt, (STRPTR)"NODISCOVER")) != NULL) g_nodiscover = tt_flag(v);
         if ((v = FindToolType(tt, (STRPTR)"VERBOSE")) != NULL && tt_flag(v)) g_quiet = 0;
         if ((v = FindToolType(tt, (STRPTR)"QUIET")) != NULL && tt_flag(v)) g_quiet = 1;
     }
@@ -5406,6 +5410,99 @@ static int port_accept(struct listener *l, struct sockaddr_in *ca, int block)
 static struct listener ports[2] = { { -1, 0, 0, 0, 0 }, { -1, 0, 0, 0, 0 } };  /* plain, TLS */
 
 /* ------------------------------------------------------------------ *
+ * Being found (0.22)
+ *
+ * A UDP socket on DISCO_PORT, whatever PORT says, answers the question
+ * "is there an agent, and is it mine?" - see disco.h for the packets. It is
+ * looked at wherever the agent waits, so the answer comes during a long
+ * request too. Only one agent on a machine can have the port; like the ARexx
+ * port it is tried again now and then, and taken over once it is free.
+ * NODISCOVER leaves all of this out.
+ * ------------------------------------------------------------------ */
+
+#define DISCO_RETRY 30          /* seconds between attempts to get the port */
+#define DISCO_RATE  20          /* answers a second, at most */
+
+static int g_disco = -1;
+
+static void disco_open(void)
+{
+    struct sockaddr_in sa;
+    LONG one = 1;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (fd < 0) return;
+    IoctlSocket(fd, FIONBIO, (char *)&one);
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(DISCO_PORT);
+    sa.sin_addr.s_addr = INADDR_ANY;
+    if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) { CloseSocket(fd); return; }
+    g_disco = fd;
+}
+
+/* Called when nothing else is going on. 1 = the port was opened just now. */
+static int disco_tick(void)
+{
+    static ULONG last;
+    ULONG now;
+
+    if (g_nodiscover || g_disco >= 0) return 0;
+    now = now_secs();
+    if (last && now - last < DISCO_RETRY) return 0;
+    last = now ? now : 1;
+    disco_open();
+    return g_disco >= 0;
+}
+
+static void disco_close(void)
+{
+    if (g_disco >= 0) CloseSocket(g_disco);
+    g_disco = -1;
+}
+
+/* Add the socket to what a wait wakes for. Returns the new maxfd. */
+static int disco_watch(fd_set *rd, int maxfd)
+{
+    if (g_disco < 0) return maxfd;
+    FD_SET(g_disco, rd);
+    return g_disco > maxfd ? g_disco : maxfd;
+}
+
+/* Answer the questions that have arrived. Never waits. */
+static void disco_poll(void)
+{
+    static ULONG sec;
+    static int answered;
+    static UBYTE ask[DISCO_ASK + 4], out[DISCO_ASK];
+    char name[DISCO_NAMEMAX + 1];
+    int round;
+
+    if (g_disco < 0) return;
+    for (round = 0; round < 8; round++) {
+        struct sockaddr_in from;
+        socklen_t flen = sizeof from;
+        unsigned int len;
+        ULONG now;
+        LONG got = recvfrom(g_disco, (char *)ask, sizeof ask, 0, (struct sockaddr *)&from, &flen);
+
+        if (got <= 0) return;
+        now = now_secs();
+        if (now != sec) { sec = now; answered = 0; }
+        if (answered >= DISCO_RATE) continue;
+        name[0] = '\0';
+        if (gethostname((STRPTR)name, sizeof name - 1) != 0) name[0] = '\0';
+        name[sizeof name - 1] = '\0';
+        len = disco_answer(ask, (unsigned int)got, out, g_have_token ? g_token : "",
+                           (unsigned int)ports[0].port, (unsigned int)ports[1].port,
+                           AMIAGENT_VERSION, name);
+        if (!len) continue;
+        answered++;
+        sendto(g_disco, (char *)out, (LONG)len, 0, (struct sockaddr *)&from, sizeof from);
+    }
+}
+
+/* ------------------------------------------------------------------ *
  * Beside a long request
  *
  * The agent does one thing at a time, and that stays so. But where it only
@@ -5482,6 +5579,7 @@ static int side_watch(fd_set *rd, int maxfd)
 {
     int i, room = 0;
 
+    maxfd = disco_watch(rd, maxfd);
     if (g_side_busy) return maxfd;
     for (i = 0; i < SIDE_MAX; i++) {
         if (g_side[i].state == SIDE_FREE) room = 1;
@@ -5529,6 +5627,7 @@ static void side_poll(void)
     void *outer;
     int i, k, maxfd;
 
+    disco_poll();
     if (g_side_busy) return;
     FD_ZERO(&rd);
     maxfd = side_watch(&rd, -1);
@@ -5687,6 +5786,7 @@ static __attribute__((noinline)) int agent_main(void)
             g_state_path[sizeof g_state_path - 1] = '\0';
         }
         if (a.stateevery) g_state_every = (int)*a.stateevery;
+        if (a.nodiscover) g_nodiscover = 1;
         if (a.token) {
             strncpy(g_token, (const char *)a.token, sizeof g_token - 1);
             g_token[sizeof g_token - 1] = '\0';
@@ -5814,6 +5914,7 @@ static __attribute__((noinline)) int agent_main(void)
             FD_SET(ports[i].fd, &rd);
             if (ports[i].fd > maxfd) maxfd = ports[i].fd;
         }
+        maxfd = disco_watch(&rd, maxfd);
         /* A finite wait rather than forever: the tick is what lets the status
          * board notice a background command finishing while no client is
          * around. Two seconds of granularity costs nothing. */
@@ -5824,10 +5925,13 @@ static __attribute__((noinline)) int agent_main(void)
         if (portsig && (sigs & portsig)) rexxhost_drain();
         if (cxsig && (sigs & cxsig)) cx_drain();
         if (g_stop) { note("amiagent: stopping (ARexx QUIT or Exchange Remove).\n"); break; }
+        disco_poll();
         if (n <= 0) {
             board_poll_job();
             lease_tick();
             rexxhost_tick();
+            if (disco_tick())
+                note("amiagent %s: answering discovery on UDP port %d\n", AMIAGENT_VERSION, DISCO_PORT);
             /* A signal ends the wait too, without a word about the ports. */
             if (n == 0 && !(sigs & (portsig | cxsig)))
                 for (i = 0; i < 2; i++) port_tick(&ports[i]);
@@ -5884,6 +5988,7 @@ out:
         if (g_side[i].state != SIDE_FREE) side_drop(&g_side[i]);
     for (i = 0; i < 2; i++)
         if (ports[i].fd >= 0) CloseSocket(ports[i].fd);
+    disco_close();
 #ifdef AMIAGENT_SSL
     ssl_cleanup();                       /* no-op if TLS never came up */
 #endif

@@ -46,7 +46,7 @@ endif
 
 all: amiagent amimon amimon-mui
 
-amiagent: amiagent.c proto.h status.h
+amiagent: amiagent.c proto.h status.h disco.h
 	$(CC) $(CFLAGS) -o $@ amiagent.c $(SSLLIBS) $(LDFLAGS)
 
 amimon: amimon.c proto.h status.h
