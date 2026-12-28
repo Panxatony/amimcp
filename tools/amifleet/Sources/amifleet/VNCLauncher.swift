@@ -65,21 +65,26 @@ enum VNCLauncher {
     /// installs. Both `amipkg` (in C:) and the `AMIPKG:` assign are tried, since
     /// which one resolves varies by machine. Network fetch → generous deadlines.
     static func install(_ client: AmigaClient) async -> Result {
-        for tool in ["amipkg", "AMIPKG:amipkg"] {
+        // By its own drawer first: the bare name only works where amipkg is in
+        // the path, and where a drawer of that name is in reach instead, the
+        // Shell takes "amipkg install …" for a change of directory.
+        var said = ""
+        for tool in ["AMIPKG:amipkg", "AMIGAIMAGER:amipkg", "amipkg"] {
             _ = try? await client.exec("\(tool) update", deadline: 120)
             let (rc, out) = (try? await client.exec("\(tool) install amivnc", deadline: 180)) ?? (-1, "")
-            let installed = await isInstalled(client)
-            if rc == 0 || installed {
+            if rc == 0 { return Result(ok: true, message: Language.t("AmiVNC installed.", "AmiVNC ist installiert.")) }
+            if await isInstalled(client) {
                 return Result(ok: true, message: Language.t("AmiVNC installed.", "AmiVNC ist installiert."))
             }
-            // If the tool itself wasn't found, try the next spelling; otherwise
-            // report what amipkg said.
-            if !out.lowercased().contains("unknown command") && !out.isEmpty && rc != -1 {
-                return Result(ok: false, message: Language.t("amipkg couldn’t install AmiVNC:\n\(out.prefix(400))", "amipkg konnte AmiVNC nicht installieren:\n\(out.prefix(400))"))
-            }
+            // Keep what the first spelling that ran had to say; try the others.
+            let text = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if said.isEmpty, rc != -1, !text.isEmpty, !text.lowercased().contains("unknown command") { said = text }
+        }
+        if !said.isEmpty {
+            return Result(ok: false, message: Language.t("amipkg couldn’t install AmiVNC:\n\(said.prefix(400))", "amipkg konnte AmiVNC nicht installieren:\n\(said.prefix(400))"))
         }
         return Result(ok: false,
-            message: Language.t("Couldn’t run amipkg to install AmiVNC. Install it on the Amiga: `amipkg install amivnc`.", "amipkg ließ sich nicht starten. Installiere AmiVNC auf dem Amiga: `amipkg install amivnc`."))
+            message: Language.t("Couldn’t run amipkg to install AmiVNC. Install it on the Amiga: `AMIPKG:amipkg install amivnc`.", "amipkg ließ sich nicht starten. Installiere AmiVNC auf dem Amiga: `AMIPKG:amipkg install amivnc`."))
     }
 
     /// Set the password and start AmiVNC detached, listening on \(port).
