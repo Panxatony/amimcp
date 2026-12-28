@@ -151,6 +151,15 @@ To copy files to the Amiga, open the drawer they should go to and click **Upload
 drag them there from the Finder. amifleet asks before it replaces a file. Folders
 cannot be uploaded. ⤓ saves a file to the Mac, or drag it to the Finder.
 
+While files travel, a bar shows how far all of them together have come, counted in
+bytes, with **Cancel** beside it. The same bar appears over the VNC picture for files
+dropped there. Cancel takes hold after the piece that is on its way (up to 1 MB of an
+upload, 512 KB of a download), which on a slow network can take some seconds; the bar
+says so meanwhile. After a cancel nothing half-done is left: a download is written to
+the Mac only when it has arrived whole, and an upload leaves the file that was there
+before as it was. Files that had already arrived whole stay. One transfer runs at a
+time per window.
+
 A file larger than 1 MB arrives under a helper name, `amifleet-xxxx.part`, in the same
 drawer, and takes its own name only when all of it is there. If the upload breaks off,
 the file that was there before is untouched and the helper file is removed; should the

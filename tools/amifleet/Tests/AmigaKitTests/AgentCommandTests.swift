@@ -242,6 +242,93 @@ final class AgentCommandTests: XCTestCase {
         XCTAssertEqual(try uploaded("fest"), old)
     }
 
+    // ---- progress and cancel -----------------------------------------------
+
+    /// Lets a progress callback stop the task that reports it.
+    private final class Stopper: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: Task<Void, Error>?, seen: [Double] = []
+        func set(_ t: Task<Void, Error>) { lock.lock(); task = t; lock.unlock() }
+        func note(_ f: Double, stopAt: Double) {
+            lock.lock(); seen.append(f); let t = task; lock.unlock()
+            if f >= stopAt { t?.cancel() }
+        }
+        var fractions: [Double] { lock.lock(); defer { lock.unlock() }; return seen }
+    }
+
+    func testALargeDownloadComesInPiecesAndSaysHowFar() async throws {
+        try start()
+        try big.write(to: agent.dir.appendingPathComponent("gross"))
+        let seen = Stopper()
+        let got = try await client.download("RAM:gross", size: big.count) { seen.note($0, stopAt: 2) }
+        XCTAssertEqual(got, big)
+        XCTAssertEqual(agent.frames("20").count, 5)                 // 2.5 MB in 512 KB pieces
+        XCTAssertEqual(agent.frames("3").count, 0)
+        XCTAssertEqual(seen.fractions.count, 5)
+        XCTAssertEqual(seen.fractions, seen.fractions.sorted())
+        XCTAssertEqual(seen.fractions.last, 1)
+    }
+
+    func testASmallDownloadIsOneRequest() async throws {
+        try start()
+        let small = Data("klein".utf8)
+        try small.write(to: agent.dir.appendingPathComponent("klein"))
+        let got = try await client.download("RAM:klein", size: small.count)
+        XCTAssertEqual(got, small)
+        XCTAssertEqual(agent.frames("3").count, 1)
+        XCTAssertEqual(agent.frames("20").count, 0)
+    }
+
+    func testACancelledDownloadStopsAfterThePieceOnItsWay() async throws {
+        try start()
+        try big.write(to: agent.dir.appendingPathComponent("gross"))
+        let stop = Stopper(), c = client, n = big.count
+        let task = Task { _ = try await c.download("RAM:gross", size: n) { stop.note($0, stopAt: 0.1) } }
+        stop.set(task)
+        do { try await task.value; XCTFail("ran to the end") } catch is CancellationError {}
+        XCTAssertLessThan(agent.frames("20").count, 5)
+    }
+
+    func testACancelledUploadLeavesTheOldFileAndNoHelperFile() async throws {
+        try start()
+        let old = Data("the old one".utf8)
+        try await client.putFile("RAM:wichtig", old)
+        let stop = Stopper(), c = client, data = big
+        let task = Task { try await c.sendFile("RAM:wichtig", data) { stop.note($0, stopAt: 0.1) } }
+        stop.set(task)
+        do { try await task.value; XCTFail("ran to the end") } catch is CancellationError {}
+        XCTAssertEqual(try uploaded("wichtig"), old)
+        XCTAssertLessThan(agent.frames("25").count, 4)              // not all three pieces went
+        for _ in 0..<100 where try !leftovers().isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(try leftovers(), [])
+    }
+
+    func testACancelledUploadInPlaceLeavesNoHalfFile() async throws {
+        try start()
+        let stop = Stopper(), c = client, data = big
+        let task = Task { try await c.sendFile("RAM:was#1", data) { stop.note($0, stopAt: 0.1) } }
+        stop.set(task)
+        do { try await task.value; XCTFail("ran to the end") } catch is CancellationError {}
+        for _ in 0..<100 where try uploaded("was#1").count != 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(try uploaded("was#1"), Data())               // empty, not half
+    }
+
+    func testTheBarCountsBytesAcrossFiles() {
+        let m = TransferMeter(sizes: [100, 300, 0, 600])
+        XCTAssertEqual(m.total, 1000)
+        XCTAssertEqual(m.fraction(file: 0, part: 0), 0)
+        XCTAssertEqual(m.fraction(file: 0, part: 1), 0.1)
+        XCTAssertEqual(m.fraction(file: 1, part: 0.5), 0.25)
+        XCTAssertEqual(m.fraction(file: 3, part: 0.5), 0.7)
+        XCTAssertEqual(m.fraction(file: 3, part: 1), 1)
+        XCTAssertEqual(m.fraction(file: 9, part: 7), 1)             // out of range: the end
+        let empty = TransferMeter(sizes: [0, 0])
+        XCTAssertEqual(empty.fraction(file: 1, part: 0), 0.5)       // nothing to weigh: by files
+        XCTAssertEqual(TransferMeter(sizes: []).fraction(file: 0, part: 0), 1)
+        XCTAssertEqual(TransferNote(label: "x", fraction: 0.999).percent, 99)
+        XCTAssertEqual(TransferNote(label: "x", fraction: 1).percent, 100)
+    }
+
     func testANameWithAPatternIsStillUploadedInPlace() async throws {
         try start()
         try await client.sendFile("RAM:was#1", big)

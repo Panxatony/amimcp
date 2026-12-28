@@ -50,6 +50,8 @@ In English and German.
   and a name too long for the older file systems is caught before it is cut off. The list selects,
   sorts and takes the keyboard like one in the Finder; rename, new drawer, and several files at once.
   A large upload takes the place of the old file only once it has arrived whole.
+  Uploads and downloads show a bar and can be cancelled; a cancelled one leaves nothing half-done
+  on the Amiga or the Mac.
 - **Reserving**: reserve an Amiga for this Mac or queue for it, so that other clients of the agent
   take turns with amifleet (agent 0.17).
 - **Clipboard**: copy text between the Mac's clipboard and the Amiga's, only when you ask (agent 0.20).

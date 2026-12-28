@@ -486,13 +486,19 @@ extension AmigaClient {
         return try await detached { try request(Self.cmdGetRange, built, timeout: timeout) }
     }
 
-    /// Download a file of any size: one GET when it fits in a frame, else
-    /// streamed in ≤ `chunk` GETRANGE pieces. `size` is the file's byte length.
-    /// Reads are kept ≥ 32 KB (a PiStorm SD-read quirk corrupts smaller ones),
-    /// so a small final piece is read as a 32 KB window and trimmed.
-    public func download(_ path: String, size: Int, chunk: Int = 8 * 1024 * 1024,
+    /// The piece of a download: small enough that the progress moves and a
+    /// cancel takes hold soon, large enough to cost little.
+    public static let downloadChunk = 512 * 1024
+
+    /// Download a file of any size: one GET when it is small, else in
+    /// `chunk` GETRANGE pieces, with `progress` after each and a way out
+    /// between them when the task is cancelled. `size` is the file's byte
+    /// length. Reads are kept ≥ 32 KB (a PiStorm SD-read quirk corrupts smaller
+    /// ones), so a small final piece is read as a 32 KB window and trimmed.
+    /// Nothing is kept of a download that does not finish.
+    public func download(_ path: String, size: Int, chunk: Int = AmigaClient.downloadChunk,
                          progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
-        if size <= Self.maxFrame {
+        if size <= chunk {
             let d = try await getFile(path, timeout: 300)
             progress?(1); return d
         }
@@ -500,10 +506,17 @@ extension AmigaClient {
         var out = Data(); out.reserveCapacity(size)
         var off = 0
         while off < size {
+            try Task.checkCancellation()
             let remaining = size - off
             if remaining >= chunk || remaining >= minRead {
                 let n = min(chunk, remaining)
-                out.append(try await getRange(path, offset: off, length: n, timeout: 300))
+                do {
+                    out.append(try await getRange(path, offset: off, length: n, timeout: 300))
+                } catch AmigaWireError.refused(let msg) where off == 0 && msg.contains("unknown command") && size <= Self.maxFrame {
+                    // An agent too old for pieces: all at once, as before.
+                    let d = try await getFile(path, timeout: 300)
+                    progress?(1); return d
+                }
                 off += n
             } else {
                 // final sliver < 32 KB: read a 32 KB window ending at EOF, keep the tail
@@ -550,13 +563,21 @@ extension AmigaClient {
         }
         let n = (data.count + chunk - 1) / chunk
         var parts: [String] = []
-        for i in 0..<n {
-            let lo = i * chunk, hi = min(lo + chunk, data.count)
-            let part = "\(path).ap\(i)"
-            try await putFile(part, data.subdata(in: lo..<hi), timeout: 300)
-            parts.append(part)
-            progress?(Double(i + 1) / Double(n + 1))       // leave a slice for Join
-            await Lane.of(self).breathe()
+        do {
+            for i in 0..<n {
+                try Task.checkCancellation()
+                let lo = i * chunk, hi = min(lo + chunk, data.count)
+                let part = "\(path).ap\(i)"
+                parts.append(part)
+                try await putFile(part, data.subdata(in: lo..<hi), timeout: 300)
+                progress?(Double(i + 1) / Double(n + 1))       // leave a slice for Join
+                await Lane.of(self).breathe()
+            }
+        } catch {
+            // Given up or failed: the parts that arrived are of no use.
+            let me = self, left = parts.map { "\"\($0)\"" }.joined(separator: " ")
+            Task.detached { _ = try? await me.exec("Delete \(left) QUIET", deadline: 120) }
+            throw error
         }
         let quoted = parts.map { "\"\($0)\"" }.joined(separator: " ")
         let (rc, out) = try await exec("Join \(quoted) AS \"\(path)\"", deadline: 180)

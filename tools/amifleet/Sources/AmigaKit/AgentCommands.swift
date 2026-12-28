@@ -336,7 +336,16 @@ extension AmigaClient {
             return false
         }
         guard let part else {
-            try await sendRanges(path, data, progress: progress)
+            do {
+                try await sendRanges(path, data, progress: progress)
+            } catch is CancellationError {
+                // Written in place, and AmigaDOS would read this name as a
+                // pattern, so it cannot be deleted from here: left empty
+                // rather than as half a file.
+                let me = self
+                Task.detached { _ = try? await me.putRange(path, offset: 0, Data()) }
+                throw CancellationError()
+            }
             return true
         }
         do {
@@ -368,6 +377,7 @@ extension AmigaClient {
         let lane = await Lane.of(self)
         var size = 0, offset = 0
         while offset < data.count {
+            try Task.checkCancellation()        // given up: no further piece
             // Smaller pieces while a live view is open: it gets its turn after each.
             let step = await lane.watchers > 0 ? Self.watchedChunk : Self.uploadChunk
             let lo = data.startIndex + offset

@@ -19,6 +19,22 @@ final class RFBSession: ObservableObject {
     @Published var statusLine = "…"
     /// Transient message shown over the screen after a drag-drop transfer.
     @Published var toast: String?
+    /// The upload that is running after a drop, for the bar with Cancel.
+    @Published private(set) var transfer: TransferNote?
+    private var job: Task<Void, Never>?
+
+    func cancelTransfer() {
+        guard transfer != nil else { return }
+        transfer?.stopping = true
+        job?.cancel()
+    }
+
+    private func moved(_ label: String, _ fraction: Double) {
+        guard transfer != nil else { return }
+        let stopping = transfer?.stopping ?? false
+        transfer = TransferNote(label: label, fraction: fraction)
+        transfer?.stopping = stopping
+    }
     /// Where a file being dragged over the screen would land ("→ Work:Games").
     @Published var dropTarget: String?
     /// Low-bandwidth BGR233 mode (AmiVNC -a): 1 byte/pixel, 4× less data.
@@ -166,9 +182,16 @@ final class RFBSession: ObservableObject {
     /// drawer under that point (via the UI-tree) and upload each there, falling
     /// back to RAM: when no drawer is found. The resolved destination is shown.
     func upload(urls: [URL], atAmigaPoint p: CGPoint) {
-        Task {
+        guard transfer == nil else {
+            showToast(Language.t("a transfer is still running", "eine Übertragung läuft noch"))
+            return
+        }
+        transfer = TransferNote(label: Language.t("looking for the drawer…", "suche die Schublade…"))
+        job = Task {
+            defer { transfer = nil; job = nil }
             let dest = await Self.resolveDrawer(at: p, client: machine.client)
             var done: [String] = [], problems: [String] = []
+            var cancelled = false
             do {
                 // The same care as in the files window: what cannot go is
                 // named, and nothing is replaced without a yes.
@@ -178,26 +201,32 @@ final class RFBSession: ObservableObject {
                     showToast(Language.t("nothing uploaded", "nichts hochgeladen"))
                     return
                 }
+                let meter = TransferMeter(sizes: items.map { FilesModel.size(of: $0.source) })
                 for (i, item) in items.enumerated() {
                     let name = item.name
-                    let tag = items.count > 1 ? "[\(i + 1)/\(items.count)] " : ""
-                    toast = "↑ \(tag)\(name) → \(dest)…"
+                    let tag = items.count > 1 ? " (\(i + 1)/\(items.count))" : ""
+                    let label = "↑ \(name)\(tag) → \(dest)"
+                    moved(label, meter.fraction(file: i, part: 0))
                     do {
+                        try Task.checkCancellation()
                         let data = try Data(contentsOf: item.source)
-                        let showPct = data.count > AmigaClient.uploadChunk       // only big files chunk
                         try await machine.client.sendFile(FilesModel.join(dest, name), data) { frac in
-                            Task { @MainActor in
-                                if showPct, frac < 1 { self.toast = "↑ \(tag)\(name) → \(dest)  \(Int(frac * 100))%" }
-                            }
+                            Task { @MainActor in self.moved(label, meter.fraction(file: i, part: frac)) }
                         }
                         done.append(name)
+                    } catch is CancellationError {
+                        cancelled = true
+                        break
                     } catch { problems.append("\(name): \(error.localizedDescription)") }
                 }
             } catch {
                 problems.append(Language.t("can’t read \(dest): \(error.localizedDescription)",
                                            "\(dest) nicht lesbar: \(error.localizedDescription)"))
             }
-            if done.isEmpty { toast = nil } else { showToast("↑ \(done.joined(separator: ", ")) → \(dest)") }
+            if cancelled {
+                showToast(Language.t("upload cancelled, \(done.count) file(s) arrived whole",
+                                     "Hochladen abgebrochen, \(done.count) Datei(en) vollständig angekommen"))
+            } else if done.isEmpty { toast = nil } else { showToast("↑ \(done.joined(separator: ", ")) → \(dest)") }
             if !problems.isEmpty { FilesModel.report(problems) }
         }
     }
@@ -391,7 +420,14 @@ struct RFBView: View {
     }
 
     @ViewBuilder private var toastOverlay: some View {
-        if let toast = session.toast {
+        if let note = session.transfer {
+            TransferBar(note: note, onDark: true) { session.cancelTransfer() }
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(theme.toast)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(theme.outline, lineWidth: 1))
+                .cornerRadius(4).padding(.bottom, 12)
+        } else if let toast = session.toast {
             Text(toast)
                 .font(theme.font(11)).foregroundColor(.white)
                 .padding(.horizontal, 12).padding(.vertical, 6)

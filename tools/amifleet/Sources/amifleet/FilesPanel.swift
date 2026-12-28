@@ -21,6 +21,64 @@ final class FilesModel: ObservableObject {
     @Published var status = ""
     @Published var loading = false
     @Published private(set) var uploading = false
+    /// The upload or download that is running, for the bar with Cancel.
+    @Published private(set) var transfer: TransferNote?
+    private var job: Task<Void, Never>?
+
+    /// Stop the running transfer. The piece on its way is still finished; then
+    /// nothing half-done is left on either side.
+    func cancelTransfer() {
+        guard transfer != nil else { return }
+        transfer?.stopping = true
+        job?.cancel()
+    }
+
+    private func moved(_ label: String, _ fraction: Double) {
+        guard transfer != nil else { return }
+        let stopping = transfer?.stopping ?? false
+        transfer = TransferNote(label: label, fraction: fraction)
+        transfer?.stopping = stopping
+    }
+
+    /// Download `files` from `dir`, each to its place on the Mac, one bar for
+    /// all of them. A file is written only when it has arrived whole.
+    private func download(_ files: [(entry: AmigaDirEntry, to: URL)], from dir: String) {
+        guard transfer == nil, !files.isEmpty else {
+            if transfer != nil { status = Language.t("a transfer is still running", "eine Übertragung läuft noch") }
+            return
+        }
+        let meter = TransferMeter(sizes: files.map(\.entry.size))
+        transfer = TransferNote(label: Language.t("downloading \(files[0].entry.name)…", "lade \(files[0].entry.name)…"))
+        job = Task {
+            defer { transfer = nil; job = nil }
+            var done = 0, bytes = 0
+            for (i, f) in files.enumerated() {
+                let tag = files.count > 1 ? " (\(i + 1)/\(files.count))" : ""
+                let label = Language.t("downloading \(f.entry.name)\(tag)…", "lade \(f.entry.name)\(tag)…")
+                moved(label, meter.fraction(file: i, part: 0))
+                do {
+                    let data = try await client.download(Self.join(dir, f.entry.name), size: f.entry.size) { part in
+                        Task { @MainActor in self.moved(label, meter.fraction(file: i, part: part)) }
+                    }
+                    try Task.checkCancellation()
+                    try data.write(to: f.to, options: .atomic)
+                    done += 1; bytes += data.count
+                } catch is CancellationError {
+                    status = files.count == 1
+                        ? Language.t("download cancelled, nothing saved", "Laden abgebrochen, nichts gesichert")
+                        : Language.t("download cancelled, \(done) of \(files.count) files saved",
+                                     "Laden abgebrochen, \(done) von \(files.count) Dateien gesichert")
+                    return
+                } catch {
+                    failed(Language.t("\(f.entry.name) was not saved", "\(f.entry.name) wurde nicht gesichert"), error)
+                    return
+                }
+            }
+            status = done == 1
+                ? Language.t("saved \(files[0].entry.name) (\(bytes) bytes)", "\(files[0].entry.name) gesichert (\(bytes) Bytes)")
+                : Language.t("saved \(done) files", "\(done) Dateien gesichert")
+        }
+    }
     /// Where `entries` are from: while a drawer loads, `path` is ahead of them.
     private(set) var base = ""
     private var opened = Date.distantPast
@@ -195,22 +253,7 @@ final class FilesModel: ObservableObject {
             alert.addButton(withTitle: Language.t("Replace", "Ersetzen")).hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn else { return }
         }
-        Task {
-            var done = 0
-            for e in files {
-                status = Language.t("downloading \(e.name) (\(done + 1) of \(files.count))…",
-                                    "lade \(e.name) (\(done + 1) von \(files.count))…")
-                do {
-                    let data = try await client.download(Self.join(dir, e.name), size: e.size)
-                    try data.write(to: folder.appendingPathComponent(e.name))
-                    done += 1
-                } catch {
-                    failed(Language.t("\(e.name) was not saved", "\(e.name) wurde nicht gesichert"), error)
-                    return
-                }
-            }
-            status = Language.t("saved \(done) files", "\(done) Dateien gesichert")
-        }
+        download(files.map { ($0, folder.appendingPathComponent($0.name)) }, from: dir)
     }
 
     /// Delete several, after one question that names them all.
@@ -283,20 +326,7 @@ final class FilesModel: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = e.name
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        status = Language.t("downloading \(e.name)…", "lade \(e.name)…")
-        let size = e.size
-        Task {
-            do {
-                let data = try await client.download(full, size: size) { f in
-                    Task { @MainActor in self.status = Language.t("downloading \(e.name)…", "lade \(e.name)…") + " \(Int(f * 100))%" }
-                }
-                try data.write(to: url)
-                status = Language.t("saved \(e.name) (\(data.count) bytes)", "\(e.name) gesichert (\(data.count) Bytes)")
-            } catch {
-                status = Language.t("download failed: \(error.localizedDescription)",
-                                    "Laden fehlgeschlagen: \(error.localizedDescription)")
-            }
-        }
+        download([(e, url)], from: base)
     }
 
     /// Delete one file or one empty drawer, after a yes.
@@ -333,7 +363,7 @@ final class FilesModel: ObservableObject {
     }
 
     /// Files can go into the drawer shown, but not among the volumes.
-    var canUpload: Bool { !uploading && !loading && !path.isEmpty }
+    var canUpload: Bool { !uploading && !loading && !path.isEmpty && transfer == nil }
 
     func chooseUpload() {
         let panel = NSOpenPanel()
@@ -349,9 +379,10 @@ final class FilesModel: ObservableObject {
         guard canUpload, !urls.isEmpty else { return }
         let dest = path
         uploading = true
-        Task {
-            defer { uploading = false }
+        job = Task {
+            defer { uploading = false; transfer = nil; job = nil }
             var problems: [String] = [], done: [String] = []
+            var cancelled = false
             do {
                 // Asked afresh: the list on screen can be old.
                 let plan = Self.plan(urls, dest, try await client.listDir(dest))
@@ -360,16 +391,23 @@ final class FilesModel: ObservableObject {
                     status = Language.t("nothing uploaded", "nichts hochgeladen")
                     return
                 }
+                let meter = TransferMeter(sizes: items.map { Self.size(of: $0.source) })
+                transfer = TransferNote(label: "")
                 for (i, item) in items.enumerated() {
-                    let tag = items.count > 1 ? "[\(i + 1)/\(items.count)] " : ""
-                    let line = Language.t("uploading \(tag)\(item.name)…", "lade \(tag)\(item.name) hoch…")
+                    let tag = items.count > 1 ? " (\(i + 1)/\(items.count))" : ""
+                    let line = Language.t("uploading \(item.name)\(tag)…", "lade \(item.name)\(tag) hoch…")
                     status = line
+                    moved(line, meter.fraction(file: i, part: 0))
                     do {
+                        try Task.checkCancellation()
                         let data = try Data(contentsOf: item.source)
                         try await client.sendFile(Self.join(dest, item.name), data) { f in
-                            Task { @MainActor in if self.uploading, f < 1 { self.status = line + " \(Int(f * 100))%" } }
+                            Task { @MainActor in self.moved(line, meter.fraction(file: i, part: f)) }
                         }
                         done.append(item.name)
+                    } catch is CancellationError {
+                        cancelled = true
+                        break
                     } catch {
                         problems.append("\(item.name): \(error.localizedDescription)")
                     }
@@ -378,11 +416,17 @@ final class FilesModel: ObservableObject {
                 problems.append(Language.t("can’t read \(dest): \(error.localizedDescription)",
                                            "\(dest) nicht lesbar: \(error.localizedDescription)"))
             }
-            let result = done.count == 1 ? Language.t("uploaded \(done[0]) to \(dest)", "\(done[0]) nach \(dest) hochgeladen")
+            let result = cancelled
+                ? Language.t("upload cancelled, \(done.count) file(s) arrived whole", "Hochladen abgebrochen, \(done.count) Datei(en) vollständig angekommen")
+                : done.count == 1 ? Language.t("uploaded \(done[0]) to \(dest)", "\(done[0]) nach \(dest) hochgeladen")
                 : Language.t("uploaded \(done.count) files to \(dest)", "\(done.count) Dateien nach \(dest) hochgeladen")
             if path == dest { load(note: result) } else { status = result }
             if !problems.isEmpty { Self.report(problems) }
         }
+    }
+
+    static func size(of url: URL) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
     }
 
     /// What to send into `dest`, or nil to send nothing. Asks first if a name
@@ -555,8 +599,14 @@ struct FilesPanel: View {
                 .allowsHitTesting(false))
 
             BusyNote(host: model.client.host)
-            Text(model.status).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.7)).lineLimit(1)
-                .wholeText(model.status)
+            if let note = model.transfer {
+                // The bar says what is going on; the line below would repeat
+                // it, or still show what came before.
+                TransferBar(note: note) { model.cancelTransfer() }
+            } else {
+                Text(model.status).font(theme.font(9)).foregroundColor(theme.sidebarText.opacity(0.7)).lineLimit(1)
+                    .wholeText(model.status)
+            }
         }
         .padding(8)
         .frame(width: width)
