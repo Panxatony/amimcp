@@ -929,7 +929,7 @@ class TestDiscovery(Base):
 
     def test_the_answer_of_the_real_agent_code_proves_its_token(self):
         # Made by agent/disco.h, built for this machine and for a 68020.
-        data = bytes.fromhex("414d494101011ea800000609031425364758697a8b9cadbecfe0f1022f1ad05adcc1d7a687f6c7855b0b4d0bb2572f2de8feaa96e1c9aba2c040db84302e32322e30616d69676131323030")
+        data = bytes.fromhex("414d494102011ea800000609031425364758697a8b9cadbecfe0f1020a00000541d46cf9eb84752c1ed7c3d888a6157bf251411fe57d231f7ee76c4652ff48f0302e32322e30616d69676131323030")
         nonce = bytes((i * 17 + 3) & 255 for i in range(16))
         a = amiga.disco_parse(data, nonce, "10.0.0.5")
         self.assertEqual((a.port, a.tlsport, a.version, a.name, a.has_token),
@@ -939,12 +939,35 @@ class TestDiscovery(Base):
         self.assertFalse(a.proves(""))
         # What this side makes for the fake agent is the same, byte for byte.
         self.assertEqual(amiga.disco_answer(amiga.disco_question(nonce), "geheim", 7848, 0,
-                                            "0.22.0", "amiga1200"), data)
+                                            "0.22.0", "amiga1200", "10.0.0.5"), data)
         # Another question, or a changed answer, is not taken.
-        self.assertIsNone(amiga.disco_parse(data, bytes(16), "h"))
+        self.assertIsNone(amiga.disco_parse(data, bytes(16), "10.0.0.5"))
         changed = bytearray(data)
         changed[7] ^= 1
-        self.assertFalse(amiga.disco_parse(bytes(changed), nonce, "h").proves("geheim"))
+        self.assertFalse(amiga.disco_parse(bytes(changed), nonce, "10.0.0.5").proves("geheim"))
+
+    def test_an_answer_handed_on_from_another_address_is_not_taken(self):
+        # Somebody passes the question on to the agent and hands its answer
+        # back from his own address, to be taken for it and be sent the token.
+        nonce = bytes(range(16))
+        real = amiga.disco_answer(amiga.disco_question(nonce), "geheim", 7848, 0, "0.22.0", "a", "10.0.0.5")
+        self.assertTrue(amiga.disco_parse(real, nonce, "10.0.0.5").proves("geheim"))
+        self.assertIsNone(amiga.disco_parse(real, nonce, "10.0.0.66"))
+        self.assertIsNone(amiga.disco_parse(real, nonce, "not an address"))
+        # Writing his own address into it breaks the signature.
+        forged = real[:28] + bytes([10, 0, 0, 66]) + real[32:]
+        self.assertFalse(amiga.disco_parse(forged, nonce, "10.0.0.66").proves("geheim"))
+        # An agent that could not tell its own address is taken by nobody.
+        blank = amiga.disco_answer(amiga.disco_question(nonce), "geheim", 7848, 0, "0.22.0", "a", "0.0.0.0")
+        self.assertIsNone(amiga.disco_parse(blank, nonce, "10.0.0.5"))
+
+    def test_auto_does_not_follow_an_answer_that_names_another_address(self):
+        self.disco.close()
+        self.disco = fake_agent.serve_discovery("127.0.0.1", self.udp, self.port, self.token,
+                                                address="10.0.0.5")
+        with self.assertRaises(AmigaUnreachable) as cm:
+            self.auto().ping()
+        self.assertIn("no agent answered", str(cm.exception))
 
     def test_a_short_question_gets_no_answer(self):
         self.assertIsNone(amiga.disco_answer(amiga.disco_question(bytes(16))[:127], "t", 1, 0, "v", "n"))
@@ -981,9 +1004,9 @@ class TestDiscovery(Base):
     def test_two_agents_with_one_token_are_not_chosen_between(self):
         nonce = bytes(16)
         q = amiga.disco_question(nonce)
-        one = amiga.disco_parse(amiga.disco_answer(q, "geheim", 7846, 0, "0.22.0", "a"), nonce, "10.0.0.5")
-        two = amiga.disco_parse(amiga.disco_answer(q, "geheim", 7846, 0, "0.22.0", "b"), nonce, "10.0.0.9")
-        other = amiga.disco_parse(amiga.disco_answer(q, "anders", 7846, 0, "0.22.0", "c"), nonce, "10.0.0.7")
+        one = amiga.disco_parse(amiga.disco_answer(q, "geheim", 7846, 0, "0.22.0", "a", "10.0.0.5"), nonce, "10.0.0.5")
+        two = amiga.disco_parse(amiga.disco_answer(q, "geheim", 7846, 0, "0.22.0", "b", "10.0.0.9"), nonce, "10.0.0.9")
+        other = amiga.disco_parse(amiga.disco_answer(q, "anders", 7846, 0, "0.22.0", "c", "10.0.0.7"), nonce, "10.0.0.7")
         found, why = amiga.disco_choose([one, other], "geheim")
         self.assertEqual(found.host, "10.0.0.5")
         found, why = amiga.disco_choose([one, two, other], "geheim")

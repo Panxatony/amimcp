@@ -5470,12 +5470,31 @@ static int disco_watch(fd_set *rd, int maxfd)
 }
 
 /* Answer the questions that have arrived. Never waits. */
+/* The address this machine has towards whoever asked: a UDP socket that is
+ * "connected" there sends nothing, but the stack picks the interface, and
+ * with it the address, the answer will leave from. Zero if it does not say. */
+static void disco_own_address(const struct sockaddr_in *to, UBYTE *out)
+{
+    struct sockaddr_in there = *to, here;
+    socklen_t len = sizeof here;
+    LONG s = socket(AF_INET, SOCK_DGRAM, 0);
+
+    memset(out, 0, 4);
+    if (s < 0) return;
+    memset(&here, 0, sizeof here);
+    if (connect(s, (struct sockaddr *)&there, sizeof there) == 0 &&
+        getsockname(s, (struct sockaddr *)&here, &len) == 0)
+        memcpy(out, &here.sin_addr, 4);
+    CloseSocket(s);
+}
+
 static void disco_poll(void)
 {
     static ULONG sec;
     static int answered;
     static UBYTE ask[DISCO_ASK + 4], out[DISCO_ASK];
     char name[DISCO_NAMEMAX + 1];
+    UBYTE own[4];
     int round;
 
     if (g_disco < 0) return;
@@ -5493,9 +5512,11 @@ static void disco_poll(void)
         name[0] = '\0';
         if (gethostname((STRPTR)name, sizeof name - 1) != 0) name[0] = '\0';
         name[sizeof name - 1] = '\0';
+        if (got < DISCO_ASK || memcmp(ask, "AMIQ", 4) != 0) continue;   /* before any work */
+        disco_own_address(&from, own);
         len = disco_answer(ask, (unsigned int)got, out, g_have_token ? g_token : "",
                            (unsigned int)ports[0].port, (unsigned int)ports[1].port,
-                           AMIAGENT_VERSION, name);
+                           own, AMIAGENT_VERSION, name);
         if (!len) continue;
         answered++;
         sendto(g_disco, (char *)out, (LONG)len, 0, (struct sockaddr *)&from, sizeof from);

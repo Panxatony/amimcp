@@ -2,31 +2,37 @@
  *
  * A client that does not know the Amiga's address asks everybody: one UDP
  * packet to the broadcast address, with a number it made up. The agent
- * answers with its ports, version and name, and with an HMAC-SHA-256 over all
- * of that and the number, keyed with its token. Whoever knows the token sees
- * that this is its agent; the token itself never travels.
+ * answers with its ports, version, name and its own address, and with an
+ * HMAC-SHA-256 over all of that and the number, keyed with its token. Whoever
+ * knows the token sees that this is its agent; the token itself never travels.
+ *
+ * The address is in there so that nobody can pass the question on, hand the
+ * agent's answer back from his own address and be taken for the agent: a
+ * client only takes an answer that comes from the address it names.
  *
  * Nothing in here touches the system: the same code is compiled on the
  * machine that builds the agent, to check it against the clients.
  *
  *   question, at least DISCO_ASK bytes, the rest zero:
  *       0  "AMIQ"
- *       4  format (1)
+ *       4  format (2)
  *       5  three bytes, zero
  *       8  16 bytes made up by whoever asks
  *
  *   answer:
  *       0  "AMIA"
- *       4  format (1)
+ *       4  format (2)
  *       5  flags: 1 = a token is set, 2 = the TLS port is open
  *       6  port, two bytes, high first
  *       8  TLS port, or 0
  *      10  length of the version
  *      11  length of the name
  *      12  the 16 bytes of the question
- *      28  32 bytes: HMAC-SHA-256, key = token, over "amiagent-discovery-1",
- *          bytes 0 to 27 of the answer, the version and the name
- *      60  the version, then the name
+ *      28  the agent's own IPv4 address, four bytes as on the wire; zero if
+ *          it could not tell, and then no client takes the answer
+ *      32  32 bytes: HMAC-SHA-256, key = token, over "amiagent-discovery-2",
+ *          bytes 0 to 31 of the answer, the version and the name
+ *      64  the version, then the name
  *
  * A question shorter than DISCO_ASK is not answered, and DISCO_ASK is the
  * longest an answer gets: nobody gets more back than was sent, so the agent
@@ -39,15 +45,15 @@
 
 #define DISCO_PORT      7846
 #define DISCO_ASK       128
-#define DISCO_FORMAT    1
+#define DISCO_FORMAT    2
 #define DISCO_NONCE     16
-#define DISCO_HEAD      28
+#define DISCO_HEAD      32
 #define DISCO_MAC       32
 #define DISCO_VERMAX    15
 #define DISCO_NAMEMAX   48
 #define DISCO_F_TOKEN   1
 #define DISCO_F_TLS     2
-#define DISCO_LABEL     "amiagent-discovery-1"
+#define DISCO_LABEL     "amiagent-discovery-2"
 
 typedef unsigned int  disco_u32;        /* 32 bits here and on the build machine */
 typedef unsigned char disco_u8;
@@ -173,9 +179,11 @@ static void disco_hmac(const void *key, unsigned int keylen,
 
 /* The answer to `ask`, written to `out`, which holds DISCO_ASK bytes. Returns
  * its length, or 0 for something that is not a question to be answered.
- * `token` may be empty; `tlsport` is 0 without TLS. */
+ * `token` may be empty; `tlsport` is 0 without TLS; `address` is the four
+ * bytes of the agent's own address. */
 static unsigned int disco_answer(const disco_u8 *ask, unsigned int asklen, disco_u8 *out,
                                  const char *token, unsigned int port, unsigned int tlsport,
+                                 const disco_u8 *address,
                                  const char *version, const char *name)
 {
     unsigned int vlen = (unsigned int)strlen(version), nlen = (unsigned int)strlen(name);
@@ -194,6 +202,7 @@ static unsigned int disco_answer(const disco_u8 *ask, unsigned int asklen, disco
     out[10] = (disco_u8)vlen;
     out[11] = (disco_u8)nlen;
     memcpy(out + 12, ask + 8, DISCO_NONCE);
+    memcpy(out + 12 + DISCO_NONCE, address, 4);
     memcpy(text, version, vlen);
     memcpy(text + vlen, name, nlen);
     disco_hmac(token, tlen, DISCO_LABEL, (unsigned int)sizeof DISCO_LABEL - 1,

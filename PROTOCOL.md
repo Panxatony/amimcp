@@ -225,7 +225,7 @@ Question, **at least 128 bytes**, the rest zero:
 | Offset | Bytes | Content |
 |---|---|---|
 | 0 | 4 | `AMIQ` |
-| 4 | 1 | format, `1` |
+| 4 | 1 | format, `2` |
 | 5 | 3 | zero |
 | 8 | 16 | a number the client made up for this question |
 
@@ -234,22 +234,31 @@ Answer, at most 128 bytes:
 | Offset | Bytes | Content |
 |---|---|---|
 | 0 | 4 | `AMIA` |
-| 4 | 1 | format, `1` |
+| 4 | 1 | format, `2` |
 | 5 | 1 | flags: `1` a token is set, `2` the TLS port is open |
 | 6 | 2 | the agent's port, high byte first |
 | 8 | 2 | its TLS port, or 0 |
 | 10 | 1 | length of the version |
 | 11 | 1 | length of the name |
 | 12 | 16 | the number from the question |
-| 28 | 32 | HMAC-SHA-256, see below |
-| 60 | | the version (`0.22.0`), then the name (what the TCP/IP stack calls the machine; may be empty) |
+| 28 | 4 | the agent's own IPv4 address towards the sender, as on the wire; zero if it cannot tell |
+| 32 | 32 | HMAC-SHA-256, see below |
+| 64 | | the version (`0.22.0`), then the name (what the TCP/IP stack calls the machine; may be empty) |
 
 The HMAC is keyed with the agent's token (an empty key without one) and runs
-over the text `amiagent-discovery-1`, bytes 0 to 27 of the answer, the version
+over the text `amiagent-discovery-2`, bytes 0 to 31 of the answer, the version
 and the name. A client that knows the token computes the same and so knows
 that the answer comes from an agent holding it, for this question and no
 other. **The token is not sent.** An answer whose HMAC does not match is an
 agent with another token, or not an agent.
+
+**A client takes an answer only if the address in it is the address the packet
+came from.** Otherwise a machine on the same network could pass the question
+on to the agent, hand the agent's answer back from its own address, and be
+sent the token by a client that takes it for the agent. The address is part of
+what is signed, so it cannot be rewritten. An answer with a zero address is
+taken by nobody. This is what format 2 added; a question of format 1 is not
+answered.
 
 - A question shorter than 128 bytes is not answered, so nobody gets more back
   than was sent.
@@ -263,7 +272,9 @@ What it does not do: anyone who can ask gets an HMAC to try tokens against at
 leisure, so a short token can be found that way. Without TLS the token crosses
 the network in the clear anyway; with TLS this is one more thing to weigh, and
 the reason for `NODISCOVER`. Two machines with the same token cannot be told
-apart by it. Broadcasts stop at routers.
+apart by it. Broadcasts stop at routers. Whoever can take over the Amiga's
+address on the network gets past the address check, and through address
+translation the two addresses differ, so discovery does not work across it.
 
 ## `LOAD` (0.18)
 

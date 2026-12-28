@@ -647,7 +647,7 @@ def serve(host: str = "127.0.0.1", port: int = 7846, root: str = ROOT,
 
 
 def serve_discovery(host: str, udp_port: int, port: int, token: str = "",
-                    name: str = "fake"):
+                    name: str = "fake", address: str | None = None):
     """Answer discovery questions on a UDP port, as an agent from 0.22 does,
     announcing `port`. Returns the socket; close it to stop."""
     import socket
@@ -662,7 +662,7 @@ def serve_discovery(host: str, udp_port: int, port: int, token: str = "",
                 data, addr = s.recvfrom(512)
             except OSError:
                 return                      # closed
-            answer = disco_answer(data, token, port, 0, "0.22.0", name)
+            answer = disco_answer(data, token, port, 0, "0.22.0", name, address or host)
             if answer:
                 try:
                     s.sendto(answer, addr)

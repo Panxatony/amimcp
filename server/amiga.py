@@ -263,7 +263,8 @@ def _frame(code: int, payload: bytes) -> bytes:
 AUTO_HOST = "auto"
 DISCO_PORT = 7846
 DISCO_ASK = 128                 # a question is as long as the longest answer
-DISCO_LABEL = b"amiagent-discovery-1"
+DISCO_FORMAT = 2                # 2: the answer names the agent's own address, signed
+DISCO_LABEL = b"amiagent-discovery-2"
 DISCOVERY_MIN_INTERVAL = 10.0   # seconds between two searches after a failure
 
 
@@ -289,34 +290,44 @@ class Found:
 
 
 def disco_question(nonce: bytes) -> bytes:
-    return (b"AMIQ" + bytes([1, 0, 0, 0]) + nonce[:16]).ljust(DISCO_ASK, b"\0")
+    return (b"AMIQ" + bytes([DISCO_FORMAT, 0, 0, 0]) + nonce[:16]).ljust(DISCO_ASK, b"\0")
 
 
 def disco_answer(question: bytes, token: str, port: int, tlsport: int,
-                 version: str, name: str) -> bytes | None:
+                 version: str, name: str, address: str = "127.0.0.1") -> bytes | None:
     """The answer an agent gives - what agent/disco.h does, for the fake agent
-    and the tests. None for what an agent does not answer."""
-    if len(question) < DISCO_ASK or question[:4] != b"AMIQ" or question[4] != 1:
+    and the tests. None for what an agent does not answer. `address` is the
+    one the agent takes for its own."""
+    if len(question) < DISCO_ASK or question[:4] != b"AMIQ" or question[4] != DISCO_FORMAT:
         return None
     v, n = version.encode("latin-1")[:15], name.encode("latin-1")[:48]
-    head = (b"AMIA" + bytes([1, (1 if token else 0) | (2 if tlsport else 0)])
-            + struct.pack(">HHBB", port, tlsport, len(v), len(n)) + question[8:24])
+    head = (b"AMIA" + bytes([DISCO_FORMAT, (1 if token else 0) | (2 if tlsport else 0)])
+            + struct.pack(">HHBB", port, tlsport, len(v), len(n)) + question[8:24]
+            + socket.inet_aton(address))
     mac = hmac.new(token.encode("latin-1"), DISCO_LABEL + head + v + n, hashlib.sha256).digest()
     return head + mac + v + n
 
 
 def disco_parse(data: bytes, nonce: bytes, host: str) -> Found | None:
-    """Read an answer; None for anything that is not one to this question."""
-    if not 60 <= len(data) <= DISCO_ASK or data[:4] != b"AMIA" or data[4] != 1:
+    """Read an answer that came from `host`; None for anything that is not
+    one to this question, or that names another address than the one it came
+    from: somebody may have passed the question on to the agent and handed its
+    answer back, to be taken for it and be sent the token."""
+    if not 64 <= len(data) <= DISCO_ASK or data[:4] != b"AMIA" or data[4] != DISCO_FORMAT:
         return None
     flags = data[5]
     port, tlsport, vlen, nlen = struct.unpack(">HHBB", data[6:12])
-    if len(data) != 60 + vlen + nlen or data[12:28] != nonce or port == 0:
+    if len(data) != 64 + vlen + nlen or data[12:28] != nonce or port == 0:
         return None
-    text = data[60:]
+    try:
+        if socket.inet_aton(host) != data[28:32]:
+            return None
+    except OSError:
+        return None
+    text = data[64:]
     return Found(host=host, port=port, tlsport=tlsport if flags & 2 else 0,
                  version=text[:vlen].decode("latin-1"), name=text[vlen:].decode("latin-1"),
-                 has_token=bool(flags & 1), signed=DISCO_LABEL + data[:28] + text, mac=data[28:60])
+                 has_token=bool(flags & 1), signed=DISCO_LABEL + data[:32] + text, mac=data[32:64])
 
 
 def broadcast_addresses() -> list[str]:
