@@ -30,7 +30,7 @@ struct AmifleetApp: App {
                 DetailView(machine: m)
                     .environmentObject(fleet)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 420, height: 560)
 
@@ -39,7 +39,7 @@ struct AmifleetApp: App {
                 ShellView(machine: m)
                     .environmentObject(fleet)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 640, height: 480)
 
@@ -51,7 +51,7 @@ struct AmifleetApp: App {
                     // three switches: narrower, their labels break or are cut.
                     .frame(minWidth: 880, minHeight: 340)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 980, height: 620)
 
@@ -61,29 +61,29 @@ struct AmifleetApp: App {
                     .environmentObject(fleet)
                     .frame(minWidth: 640, minHeight: 340)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 1000, height: 640)
 
         WindowGroup("Files", id: "files", for: UUID.self) { $id in
             if let m = fleet.machine(id) {
                 FilesView(machine: m).themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 460, height: 520)
 
         WindowGroup("ARexx", id: "arexx", for: UUID.self) { $id in
-            if let m = fleet.machine(id) { ArexxView(machine: m).themedWindow() }
+            if let m = fleet.machine(id) { ArexxView(machine: m).themedWindow() } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 760, height: 540)
 
         WindowGroup("Tasks", id: "tasks", for: UUID.self) { $id in
-            if let m = fleet.machine(id) { TasksView(machine: m).themedWindow() }
+            if let m = fleet.machine(id) { TasksView(machine: m).themedWindow() } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 460, height: 560)
 
         WindowGroup("Packages", id: "packages", for: UUID.self) { $id in
-            if let m = fleet.machine(id) { PackagesView(machine: m).themedWindow() }
+            if let m = fleet.machine(id) { PackagesView(machine: m).themedWindow() } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 600, height: 480)
 
@@ -92,7 +92,7 @@ struct AmifleetApp: App {
                 BackupView(machine: m)
                     .environmentObject(fleet)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 760, height: 520)
 
@@ -101,7 +101,7 @@ struct AmifleetApp: App {
                 CrashView(machine: m)
                     .environmentObject(fleet)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 620, height: 420)
 
@@ -110,7 +110,7 @@ struct AmifleetApp: App {
                 BootView(machine: m)
                     .environmentObject(fleet)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 720, height: 600)
 
@@ -119,16 +119,40 @@ struct AmifleetApp: App {
                 FollowView(machine: m, path: target.path)
                     .environmentObject(fleet)
                     .themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 680, height: 460)
 
         WindowGroup("Editor", id: "edit", for: EditTarget.self) { $target in
             if let target, let m = fleet.machine(target.machine) {
                 TextEditorView(machine: m, path: target.path).themedWindow()
-            }
+            } else { GoneNote().themedWindow() }
         }
         .defaultSize(width: 680, height: 560)
+    }
+}
+
+/// In a window whose machine is no longer on the board: removed while the
+/// window was open, or a window macOS brought back after the machine was gone.
+struct GoneNote: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.language) private var t
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(t("This Amiga is no longer on the board", "Dieser Amiga ist nicht mehr eingetragen"))
+                .font(theme.font(13)).bold().foregroundColor(theme.text)
+            Text(t("The window belonged to a machine that was removed. Add it again in the main window to use it.",
+                   "Das Fenster gehörte zu einem Rechner, der entfernt wurde. Trage ihn im Hauptfenster wieder ein, um ihn zu nutzen."))
+                .font(theme.font(11)).foregroundColor(theme.secondaryText)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Button(t("Close Window", "Fenster schließen")) { dismiss() }.themedButton().keyboardShortcut(.defaultAction)
+        }
+        .padding(24)
+        .frame(minWidth: 340, maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
+        .background(theme.background)
+        .navigationTitle(t("Machine removed", "Rechner entfernt"))
     }
 }
 
