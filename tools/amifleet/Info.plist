@@ -1,21 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Linked into the bare `swift run` binary, for the About panel and so macOS
+     localises its menus. The packaged app has its own, written by package.sh,
+     which takes the version from here. -->
 <plist version="1.0">
 <dict>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
-	<key>CFBundleLocalizations</key>
-	<array>
-		<string>en</string>
-		<string>de</string>
-	</array>
-	<key>CFBundleName</key>
-	<string>amifleet</string>
-	<key>CFBundleShortVersionString</key>
-	<string>1.11.0</string>
-	<key>CFBundleVersion</key>
-	<string>13</string>
-	<key>LSApplicationCategoryType</key>
-	<string>public.app-category.utilities</string>
+    <key>CFBundleName</key><string>amifleet</string>
+    <key>CFBundleShortVersionString</key><string>1.11.0</string>
+    <key>CFBundleVersion</key><string>13</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
 </dict>
 </plist>
