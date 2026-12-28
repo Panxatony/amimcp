@@ -29,7 +29,8 @@ struct DetailView: View {
 
     private var header: some View {
         WindowBar(active: status.online) {
-            Circle().fill(status.online ? .green : .red).frame(width: 9, height: 9)
+            StateMark(state: status.online ? .on : .off)
+                .accessibilityLabel(status.online ? t("reachable", "erreichbar") : t("off", "aus"))
             Text("\(machine.name)  ·  \(status.agent)").font(theme.font(12)).bold()
                 .titleText()
         } controls: {

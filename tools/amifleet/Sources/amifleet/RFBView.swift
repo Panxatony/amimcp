@@ -324,8 +324,8 @@ struct RFBView: View {
                 Toggle(t("Files", "Dateien"), isOn: $showFiles)
                     .toggleStyle(.checkbox).font(theme.font(11)).titleText().padding(.leading, theme == .macOS ? 8 : 0)
                     .help(t("Browse the Amiga's drives and drag files to the Mac", "Laufwerke des Amigas durchsuchen und Dateien auf den Mac ziehen"))
-                Circle().fill(session.phase == .streaming ? Color.green : Color.red)
-                    .frame(width: 9, height: 9)
+                StateMark(state: session.phase == .streaming ? .on : .off)
+                    .accessibilityLabel(session.phase == .streaming ? t("connected", "verbunden") : t("not connected", "nicht verbunden"))
             }
 
             HStack(spacing: 0) {
