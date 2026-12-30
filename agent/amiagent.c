@@ -3062,6 +3062,33 @@ static int do_uitree(int sock)
 static struct MsgPort *g_inport = NULL;
 static struct IOStdReq *g_inreq = NULL;
 
+/* input.device hands an event to its handlers before it answers, and a
+ * handler can wait for ever: Intuition's does, for a layer that a hung
+ * console holds. With DoIO the agent then hung with it, for every client,
+ * until the Amiga was restarted. So an event is sent and waited for only so
+ * long. One that is not back by then stays with the device: the request and
+ * the event are no longer ours to touch, and until the device gives them back
+ * every further input is refused rather than queued behind it. */
+#define INPUT_PATIENCE 3                /* seconds */
+#define INPUT_STUCK "input.device does not answer: the Amiga's input is blocked"
+static struct InputEvent g_inevent;     /* the device reads it while it works */
+static int g_instuck = 0;
+/* A clock of its own for that wait. Asking every tick whether the answer is
+ * there cost a tick per event, which tripled the time a text takes to type. */
+static struct MsgPort *g_inwport = NULL;
+static struct timerequest *g_inwreq = NULL;
+
+/* 1 when an event can be posted. Takes back a request that has come home. */
+static int input_ready(void)
+{
+    if (!g_instuck) return 1;
+    if (!CheckIO((struct IORequest *)g_inreq)) return 0;
+    WaitIO((struct IORequest *)g_inreq);        /* takes the reply off the port */
+    g_instuck = 0;
+    say("input: input.device answers again\n");
+    return 1;
+}
+
 static int input_open(void)
 {
     if (g_inreq) return 1;
@@ -3075,12 +3102,31 @@ static int input_open(void)
         g_inreq = NULL; g_inport = NULL;
         return 0;
     }
+    g_inwport = CreateMsgPort();
+    if (g_inwport)
+        g_inwreq = (struct timerequest *)CreateIORequest(g_inwport, sizeof(struct timerequest));
+    if (!g_inwreq || OpenDevice((STRPTR)TIMERNAME, UNIT_VBLANK, (struct IORequest *)g_inwreq, 0)) {
+        if (g_inwreq) DeleteIORequest((struct IORequest *)g_inwreq);
+        if (g_inwport) DeleteMsgPort(g_inwport);
+        g_inwreq = NULL; g_inwport = NULL;
+        CloseDevice((struct IORequest *)g_inreq);
+        DeleteIORequest((struct IORequest *)g_inreq);
+        DeleteMsgPort(g_inport);
+        g_inreq = NULL; g_inport = NULL;
+        return 0;
+    }
     return 1;
 }
 
 static void input_close(void)
 {
     if (!g_inreq) return;
+    /* What the device still holds cannot be freed under it: leave it. */
+    if (!input_ready()) return;
+    CloseDevice((struct IORequest *)g_inwreq);
+    DeleteIORequest((struct IORequest *)g_inwreq);
+    DeleteMsgPort(g_inwport);
+    g_inwreq = NULL; g_inwport = NULL;
     CloseDevice((struct IORequest *)g_inreq);
     DeleteIORequest((struct IORequest *)g_inreq);
     DeleteMsgPort(g_inport);
@@ -3096,11 +3142,35 @@ static void ie_init(struct InputEvent *ie)
 
 static void input_post(struct InputEvent *ie)
 {
+    if (g_instuck) return;              /* the caller reports it */
+    g_inevent = *ie;                    /* not the caller's stack: see above */
     g_inreq->io_Command = IND_WRITEEVENT;
     g_inreq->io_Flags = 0;
     g_inreq->io_Length = sizeof(struct InputEvent);
-    g_inreq->io_Data = (APTR)ie;
-    DoIO((struct IORequest *)g_inreq);
+    g_inreq->io_Data = (APTR)&g_inevent;
+    SendIO((struct IORequest *)g_inreq);
+    if (!CheckIO((struct IORequest *)g_inreq)) {
+        /* Sleep until the answer or the clock, whichever comes first. */
+        g_inwreq->tr_node.io_Command = TR_ADDREQUEST;
+        g_inwreq->tr_time.tv_secs = INPUT_PATIENCE;
+        g_inwreq->tr_time.tv_micro = 0;
+        SendIO((struct IORequest *)g_inwreq);
+        for (;;) {
+            Wait((1UL << g_inport->mp_SigBit) | (1UL << g_inwport->mp_SigBit));
+            if (CheckIO((struct IORequest *)g_inreq)) {
+                AbortIO((struct IORequest *)g_inwreq);
+                WaitIO((struct IORequest *)g_inwreq);
+                break;
+            }
+            if (CheckIO((struct IORequest *)g_inwreq)) {
+                WaitIO((struct IORequest *)g_inwreq);
+                g_instuck = 1;
+                say("input: no answer from input.device after %ld seconds\n", (long)INPUT_PATIENCE);
+                return;
+            }
+        }
+    }
+    WaitIO((struct IORequest *)g_inreq);
 }
 
 /* IECLASS_POINTERPOS is not in screen pixels but in the monitor's mouse
@@ -3317,6 +3387,7 @@ static int do_input(int sock, const UBYTE *p, ULONG len)
 
     if (!len) return send_err(sock, "empty input request");
     if (!input_open()) return send_err(sock, "cannot open input.device");
+    if (!input_ready()) return send_err(sock, INPUT_STUCK);
 
     op = p[0];
     p++; len--;
@@ -3339,7 +3410,7 @@ static int do_input(int sock, const UBYTE *p, ULONG len)
 
     case IN_TEXT: {
         ULONG i;
-        for (i = 0; i < len; i++) {
+        for (i = 0; i < len && !g_instuck; i++) {
             input_char(p[i]);
             /* A tick between characters: the input queue is shallow, and
              * applications that poll rather than buffer drop anything faster. */
@@ -3367,7 +3438,7 @@ static int do_input(int sock, const UBYTE *p, ULONG len)
         ULONG at = 1;
         if (!len) return send_err(sock, "SCRIPT needs a count");
         n = p[0];
-        for (i = 0; i < n; i++) {
+        for (i = 0; i < n && !g_instuck; i++) {
             UBYTE op2;
             if (at >= len) return send_err(sock, "SCRIPT ended early");
             op2 = p[at++];
@@ -3421,6 +3492,7 @@ static int do_input(int sock, const UBYTE *p, ULONG len)
         return send_err(sock, "unknown input op");
     }
 
+    if (g_instuck) return send_err(sock, INPUT_STUCK);
     say("input: op %ld\n", (long)op);
     return send_resp(sock, ST_OK, NULL, 0);
 }
@@ -3500,12 +3572,14 @@ static int do_uiact(int sock, const UBYTE *body, ULONG len)
     if (text) *text++ = '\0';
 
     if (!input_open()) return send_err(sock, "cannot open input.device");
+    if (!input_ready()) return send_err(sock, INPUT_STUCK);
 
     /* menushort needs no gadget: the "gadget" field carries the item's
      * shortcut char, delivered as right-Amiga+char to the active window. */
     if (strcmp(verb, "menushort") == 0) {
         if (!gsel[0]) return send_err(sock, "menushort: no shortcut char");
         input_menushort((UBYTE)gsel[0]);
+        if (g_instuck) return send_err(sock, INPUT_STUCK);
         sprintf(msg, "menushort '%c'", gsel[0]);
         say("uiact: %s\n", msg);
         return send_resp(sock, ST_OK, (UBYTE *)msg, (ULONG)strlen(msg));
@@ -3524,13 +3598,14 @@ static int do_uiact(int sock, const UBYTE *body, ULONG len)
         Delay(3);
         input_key(0x32, 1, IEQUALIFIER_RCOMMAND);    /* right-Amiga+X: clear line */
         input_key(0x32, 0, IEQUALIFIER_RCOMMAND);
-        for (t = text ? text : ""; *t; t++) input_char((UBYTE)*t);
+        for (t = text ? text : ""; *t && !g_instuck; t++) input_char((UBYTE)*t);
         input_key(0x44, 1, 0);                       /* Return: confirm */
         input_key(0x44, 0, 0);
     } else {
         return send_err(sock, "UIACT verb must be click|dclick|settext|menushort");
     }
 
+    if (g_instuck) return send_err(sock, INPUT_STUCK);
     sprintf(msg, "%s at %d,%d", verb, (int)cx, (int)cy);
     say("uiact: %s\n", msg);
     return send_resp(sock, ST_OK, (UBYTE *)msg, (ULONG)strlen(msg));
@@ -4516,13 +4591,13 @@ static LONG rexxhost_do(const char *line, char *res, size_t ressz)
         return win_activate(arg, res, ressz) ? 0 : 5;
     }
     if (ci_eq(verb, "ENTERTEXT") || ci_eq(verb, "TYPE")) {
-        if (!input_open()) return 10;
+        if (!input_open() || !input_ready()) return 10;
         enter_text(arg);
-        return 0;
+        return g_instuck ? 10 : 0;
     }
     if (ci_eq(verb, "KEY")) {
-        if (!arg[0] || !input_open()) return 10;
-        return key_token(arg) ? 0 : 10;
+        if (!arg[0] || !input_open() || !input_ready()) return 10;
+        return key_token(arg) && !g_instuck ? 0 : 10;
     }
     if (ci_eq(verb, "TASKPRI")) {
         /* TASKPRI <name> <pri> - the name may be quoted, pri is the last

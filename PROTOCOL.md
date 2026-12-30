@@ -709,6 +709,16 @@ Events are posted to `input.device` with `IND_WRITEEVENT`, which puts them on
 the same queue the real mouse and keyboard feed — every application sees them
 as genuine input, with no cooperation required from the program being driven.
 
+`input.device` answers only when its handlers are through with the event, and a
+handler can wait for ever: Intuition's does, for a layer that a hung console
+holds. From 0.22.0 the agent waits three seconds for each event. If none comes
+back, `INPUT`, `UIACT` and the ARexx commands `ENTERTEXT`, `TYPE` and `KEY` end
+with the error `input.device does not answer: the Amiga's input is blocked`
+(rc 10 over ARexx), what is left of a text or a `SCRIPT` is not sent, and every
+later input is refused at once with the same error until the device has given
+the event back. Everything else the agent does goes on. Before 0.22.0 the
+agent hung with the device, for every client, until the Amiga was restarted.
+
 `MOVE` and the move inside `CLICK` use `IECLASS_POINTERPOS`, which takes
 absolute screen coordinates. Button events use `IECLASS_RAWMOUSE` with a zero
 relative delta, so they change button state and nothing else.
