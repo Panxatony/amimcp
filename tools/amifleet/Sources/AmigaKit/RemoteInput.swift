@@ -82,6 +82,20 @@ public struct MouseDriver: Sendable {
     }
 }
 
+/// Why a key or a click did not go through, as far as the window can say.
+public enum InputTrouble: Equatable, Sendable {
+    /// The Amiga's own input stands still, and the agent (0.22 or later)
+    /// says so instead of hanging with it.
+    case blocked
+    case other(String)
+
+    public init(_ error: Error) { self.init(text: error.localizedDescription) }
+
+    public init(text: String) {
+        self = text.contains("input.device does not answer") ? .blocked : .other(text)
+    }
+}
+
 /// Sends input strictly in order, one request at a time. What piles up while
 /// one is under way goes out together, with intermediate moves dropped.
 @MainActor

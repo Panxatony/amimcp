@@ -14,6 +14,13 @@ final class RemoteInputTests: XCTestCase {
 
     // ---- gestures --------------------------------------------------------
 
+    func testABlockedInputIsToldFromOtherTrouble() {
+        // The agent's own words, as PROTOCOL.md has them.
+        XCTAssertEqual(InputTrouble(text: "input.device does not answer: the Amiga's input is blocked"), .blocked)
+        XCTAssertEqual(InputTrouble(AmigaWireError.refused("input.device does not answer: the Amiga's input is blocked")), .blocked)
+        XCTAssertEqual(InputTrouble(text: "cannot open input.device"), .other("cannot open input.device"))
+    }
+
     func testBytesMatchTheProtocol() {
         XCTAssertEqual(InputEvent.move(640, 5).bytes, [1, 2, 128, 0, 5])
         XCTAssertEqual(InputEvent.rmove(-320, 1).bytes, [6, 0xFE, 0xC0, 0, 1])

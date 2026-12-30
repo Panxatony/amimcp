@@ -19,6 +19,9 @@ final class ScreenSession: ObservableObject {
     @Published var screenSize = CGSize(width: 640, height: 256)
     @Published var statusLine = Language.t("connecting…", "verbinde…")
     @Published var paused = false
+    /// The last key or click did not go through. It stays until one does:
+    /// the line in the title bar is written over by the next picture.
+    @Published private(set) var inputTrouble: InputTrouble?
 
     @Published private(set) var screens: [AmigaScreenInfo] = []
     /// The screen picked by the user; nil follows the frontmost.
@@ -54,10 +57,7 @@ final class ScreenSession: ObservableObject {
             guard let self else { return }
             self.acted = true
             if self.typing { self.echo = 2 }
-            if let error {
-                self.statusLine = Language.t("input failed: \(error.localizedDescription)",
-                                              "Eingabe fehlgeschlagen: \(error.localizedDescription)")
-            }
+            self.inputTrouble = error.map(InputTrouble.init)
         }
     }
 
@@ -342,7 +342,12 @@ struct ScreenView: View {
                             .frame(width: fitted.width, height: fitted.height)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .overlay(alignment: .bottom) { UploadHint(lane: session.lane) }
+                    .overlay(alignment: .bottom) {
+                        VStack(spacing: 0) {
+                            if let trouble = session.inputTrouble { inputHint(trouble) }
+                            UploadHint(lane: session.lane)
+                        }
+                    }
                     .overlay(alignment: .top) {
                         if session.viewOnly {
                             Text(t("View only: the Amiga takes input on its front screen", "Nur Ansicht: Eingaben nimmt der Amiga nur auf dem vordersten Bildschirm an"))
@@ -400,6 +405,24 @@ struct ScreenView: View {
         .frame(maxWidth: theme.wide(190))
         .help(t("Look at a screen behind the front one, say when a crashed program covers it",
                 "Einen hinteren Bildschirm ansehen, etwa wenn ein abgestürztes Programm davor liegt"))
+    }
+
+    private func inputHint(_ trouble: InputTrouble) -> some View {
+        let text: String
+        switch trouble {
+        case .blocked:
+            text = t("The Amiga takes no input: its own input stands still. The picture goes on, keys and mouse do not arrive.",
+                     "Der Amiga nimmt keine Eingaben an: seine eigene Eingabe steht. Das Bild läuft weiter, Tasten und Maus kommen nicht an.")
+        case .other(let why):
+            text = t("Input failed: \(why)", "Eingabe fehlgeschlagen: \(why)")
+        }
+        return Text(text)
+            .font(theme.font(11)).foregroundColor(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(theme.toast).padding(8)
+            .allowsHitTesting(false)
+            .accessibilityAddTraits(.updatesFrequently)
     }
 
     private func mark(_ on: Bool) -> String { on ? "✓ " : "" }
