@@ -74,6 +74,7 @@ exception: it precedes the real request on the same connection.
 | 0x1B | `CLAIM` | `prio` (u8) + `flags` (u8) + `ttl` (u16, s) + note | `key=value` lines |
 | 0x1C | `RELEASE` | *(empty)* | `key=value` lines |
 | 0x1D | `LEASES` | *(empty)* | `key=value` lines |
+| 0x1E | `LOAD` | *(empty)* | `key=value` lines — see below |
 
 Text payloads are **not** NUL-terminated; the frame length delimits them.
 
@@ -189,7 +190,7 @@ until the first was over. A status poll stalled for as long.
 
 From 0.21 the agent looks at its ports where such a request only waits:
 
-- `PING`, `INFO` and `LEASES` on a second connection are
+- `PING`, `INFO`, `LOAD` and `LEASES` on a second connection are
   answered at once. So are `BREAK` and `ABANDON`, which means a command can be
   stopped while the `EXEC` that started it still waits for it; that `EXEC` then
   answers with what the command printed, or, after `ABANDON`, with an error
@@ -271,6 +272,24 @@ the reason for `NODISCOVER`. Two machines with the same token cannot be told
 apart by it. Broadcasts stop at routers. Whoever can take over the Amiga's
 address on the network gets past the address check, and through address
 translation the two addresses differ, so discovery does not work across it.
+
+## `LOAD` (0.18)
+
+```
+uptime=86400
+load=37
+```
+
+- `uptime` is in seconds since the Amiga booted, from the E-Clock, so setting the
+  date does not change it. `INFO` has the same line.
+- `load` is the CPU load in percent since the previous `LOAD`, whoever sent it.
+  The first `LOAD` only starts the measurement and has no `load` line; ask again
+  after a second or more. Requests within the same second get the same result.
+
+AmigaOS keeps no idle time, so a process at priority -128 measures what is left
+over. It exists only while somebody asks and ends 15 seconds after the last
+`LOAD`. Serving requests is work too: the agent's own share is part of the figure.
+Like `INFO`, `LOAD` is answered whoever holds the lease, and while paused.
 
 ## Leases (0.17)
 

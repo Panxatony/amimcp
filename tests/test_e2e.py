@@ -75,6 +75,12 @@ class TestWireProtocol(Base):
         t.join()
         self.assertEqual(out["r"][0], 0)
 
+    def test_load_needs_a_second_request(self):
+        first = self.ami.load()
+        self.assertEqual(first["uptime"], "86400")
+        self.assertNotIn("load", first)
+        self.assertEqual(self.ami.load()["load"], "37")
+
     def test_system_info(self):
         info = self.ami.system_info()
         self.assertEqual(info["cpu"], "68030")
