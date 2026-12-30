@@ -59,6 +59,22 @@ class TestWireProtocol(Base):
     def test_ping(self):
         self.assertIn("fake_agent", self.ami.ping())
 
+    def test_status_is_answered_beside_a_waiting_exec(self):
+        """What agent 0.21 does: a second connection gets its answer while
+        the first waits for a command."""
+        import threading
+        import time
+        self.assertEqual(self.ami.system_info().get("beside"), "status")
+        out = {}
+        t = threading.Thread(target=lambda: out.update(r=self.ami.exec_command("sleep 2", timeout=10)))
+        t.start()
+        time.sleep(0.3)
+        began = time.time()
+        self.assertIn("agent", self.ami.system_info())
+        self.assertLess(time.time() - began, 1.0)
+        t.join()
+        self.assertEqual(out["r"][0], 0)
+
     def test_system_info(self):
         info = self.ami.system_info()
         self.assertEqual(info["cpu"], "68030")

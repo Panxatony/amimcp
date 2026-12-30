@@ -340,6 +340,7 @@ def fake_input(body: bytes) -> None:
 def fake_info() -> bytes:
     return (
         "agent=fake_agent 0.1.0\n"
+        "beside=status\n"
         "kickstart=40.68\n"
         "dos.library=40\n"
         "cpu=68030\n"

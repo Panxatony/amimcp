@@ -180,6 +180,34 @@ to the hardfile on the host, including reads at and across 4 GiB (sparse
 unknown devices and an empty floppy drive (`read error 29`) are refused.
 Not yet run on real hardware (A4000 `scsi.device`, PiStorm `brcm-sdhc`).
 
+## Beside a long request (0.21)
+
+The agent does one thing at a time. Before 0.21 that meant one connection at a
+time: while an `EXEC` waited for its command or an `AREXX` for its program, a
+second connection was not even accepted
+until the first was over. A status poll stalled for as long.
+
+From 0.21 the agent looks at its ports where such a request only waits:
+
+- `PING`, `INFO` and `LEASES` on a second connection are
+  answered at once. So are `BREAK` and `ABANDON`, which means a command can be
+  stopped while the `EXEC` that started it still waits for it; that `EXEC` then
+  answers with what the command printed, or, after `ABANDON`, with an error
+  saying that the command was taken from it.
+- Every other command is read and kept, and runs when the long request is over,
+  in the order of arrival. For the client that is the wait it had before. A
+  client that gives up meanwhile has nothing run for it.
+- Up to four connections are kept this way; more wait unaccepted, as before.
+  A TLS connection is kept only while more than 1 MiB of memory is free.
+
+Nothing changes on the wire, and a client that opens one connection at a time
+sees no difference. `INFO` says `beside=status` on an agent that does this.
+
+A file transfer, a `LIST`, a screenshot, an `INPUT` script and the other
+commands that work rather than wait are not interrupted: a second connection
+waits for their end. A client served beside a long request has two seconds to
+send its command and to take the answer, so that it cannot hold that request up.
+
 ## Leases (0.17)
 
 For several clients sharing one Amiga — in practice several Claude sessions,
