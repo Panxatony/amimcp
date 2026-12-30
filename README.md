@@ -376,7 +376,8 @@ than a client one.
 | Variable | Default | Meaning |
 |---|---|---|
 | `AMIGA_HOST` | *(required)* | The Amiga's IP address or hostname, or `auto` to find it on the LAN (see below) |
-| `AMIGA_SCAN` | *(all local /24s)* | With `auto`: networks to search, comma-separated, e.g. `192.168.1.0/24` |
+| `AMIGA_SCAN` | *(the local network)* | With `auto`: networks or single addresses to ask, comma-separated, e.g. `192.168.1.0/24` |
+| `AMIGA_SWEEP` | `off` | With `auto`: `on` also tries every address for an agent that does not answer discovery (see below) |
 | `AMIGA_PORT` | `7846` | Port `amiagent` listens on |
 | `AMIGA_TOKEN` | *(none)* | Must match the agent's `TOKEN=` |
 | `AMIGA_TIMEOUT` | `30` | Default per-request timeout, seconds |
@@ -386,14 +387,21 @@ than a client one.
 
 An Amiga on DHCP does not keep its address, and Roadshow does not register a
 name with the router, so `AMIGA_HOST=auto` makes `amimcp` look for the agent
-itself: it tries port `7846` on every address of the PC's local `/24` networks
-in parallel (a couple of seconds) and takes the one that answers a `PING` with a
-proper frame. If several answer, it takes none and lists them. The search runs at startup, and again when the address it
-found stops answering, so the Amiga can reboot into a new lease without
-touching the config. `AMIGA_SCAN` limits the search to the `/24` networks or single addresses you
-name. Discovery does not authenticate what it finds, and `AMIGA_TOKEN` is sent
-to it: with more than one Amiga, or on a network you do not trust, use a fixed
-address.
+itself. It asks the network with one UDP packet, and takes the agent whose
+answer is signed with `AMIGA_TOKEN`: the token is not sent, an agent with
+another token is not taken, and the agent's port comes with the answer. If
+several agents hold the token, it takes none and lists them. The search runs at
+startup, and again when the address it found stops answering, so the Amiga can
+reboot into a new lease without touching the config. `AMIGA_SCAN` names the
+`/24` networks or single addresses to ask instead, e.g. one behind a router.
+
+An agent that does not answer discovery (older ones, or `NODISCOVER`) is not
+found this way. `AMIGA_SWEEP=on` adds the search for those, when nobody
+answered the question: it tries port `7846` on every address of the PC's local
+`/24` networks, or of those in `AMIGA_SCAN`, and takes the one that answers a
+`PING` with a proper frame; with several it takes none. That search does not
+authenticate what it finds, and `AMIGA_TOKEN` is sent to it: with more than one
+Amiga, or on a network you do not trust, use a fixed address instead.
 
 ## Security — read this before opening the port
 

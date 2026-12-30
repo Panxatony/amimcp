@@ -882,8 +882,9 @@ class TestSgrabFallback(unittest.TestCase):
         self.assertEqual(grab, ["C:sgrab PNG RAM:amimcp-grab.png"])
 
 
-class TestDiscovery(Base):
-    """AMIGA_HOST=auto: find the agent by scanning, instead of a fixed address."""
+class TestSweep(Base):
+    """AMIGA_HOST=auto with AMIGA_SWEEP=on: find an agent that does not answer
+    discovery by trying every address."""
 
     def test_discover_agent_finds_the_fake_agent(self):
         from amiga import discover_agents
@@ -899,22 +900,36 @@ class TestDiscovery(Base):
         self.assertEqual(hosts, [])
 
     def test_auto_host_resolves_lazily_and_then_works(self):
-        ami = Amiga("auto", self.port, token=self.token, timeout=10, scan=["127.0.0.1"])
+        ami = Amiga("auto", self.port, token=self.token, timeout=10, scan=["127.0.0.1"],
+                    sweep=True, disco_port=free_udp_port())
         self.assertTrue(ami.auto)
         self.assertEqual(ami.host, "")
         self.assertIn("fake_agent", ami.ping())
         self.assertEqual(ami.host, "127.0.0.1")
 
     def test_auto_host_without_an_agent_is_unreachable_with_a_hint(self):
-        ami = Amiga("auto", free_port(), token=self.token, timeout=10, scan=["127.0.0.1"])
+        ami = Amiga("auto", free_port(), token=self.token, timeout=10, scan=["127.0.0.1"],
+                    sweep=True, disco_port=free_udp_port())
         with self.assertRaises(AmigaUnreachable) as cm:
             ami.ping()
         self.assertIn("AMIGA_HOST=auto", str(cm.exception))
 
+    def test_without_the_sweep_such_an_agent_is_not_looked_for(self):
+        # The agent is there, but answers no discovery question: the token
+        # must not go to it unasked.
+        ami = Amiga("auto", self.port, token=self.token, timeout=10, scan=["127.0.0.1"],
+                    disco_port=free_udp_port())
+        with mock.patch("amiga._looks_like_agent", side_effect=AssertionError("swept")):
+            with self.assertRaises(AmigaUnreachable) as cm:
+                ami.ping()
+        self.assertEqual(ami.host, "")
+        self.assertIn("AMIGA_SWEEP=on", str(cm.exception))
+
     def test_several_agents_are_refused_not_guessed(self):
-        ami = Amiga("auto", self.port, token=self.token, scan=["10.1.2.0/24"])
+        ami = Amiga("auto", self.port, token=self.token, scan=["10.1.2.0/24"], sweep=True)
         two = ("10.1.2.7", "10.1.2.9")
-        with mock.patch("amiga._looks_like_agent", lambda ip, *_: ip in two):
+        with mock.patch("amiga._looks_like_agent", lambda ip, *_: ip in two), \
+                mock.patch("amiga.ask_agents", lambda *_: []):
             with self.assertRaises(AmigaUnreachable) as cm:
                 ami.ping()
         self.assertEqual(ami.host, "")
@@ -932,6 +947,162 @@ class TestDiscovery(Base):
         self.assertEqual(len(_scan_targets(["10.1.2"])), 254)
         self.assertEqual(len(_scan_targets(["10.1.2.0/24"])), 254)
         self.assertEqual(_scan_targets(["10.1.2.42"]), ["10.1.2.42"])
+
+    def test_the_question_goes_to_the_broadcast_address_of_a_network(self):
+        from amiga import ask_targets
+
+        self.assertEqual(ask_targets(["10.1.2", "10.1.3.0/24", "10.1.4.42", "10.1.2.0"]),
+                         ["10.1.2.255", "10.1.3.255", "10.1.4.42"])
+        with self.assertRaises(ValueError):
+            ask_targets(["10.1.0.0/16"])
+
+
+def free_udp_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class TestDiscovery(Base):
+    """AMIGA_HOST=auto: ask who is there, and take the agent that proves the token."""
+
+    token = "geheim"
+
+    def setUp(self):
+        self.udp = free_udp_port()
+        self.disco = fake_agent.serve_discovery("127.0.0.1", self.udp, self.port, self.token)
+        self.addCleanup(lambda: self.disco.close())
+
+    def auto(self, token=None, port=1):
+        return Amiga("auto", port, token=self.token if token is None else token, timeout=10,
+                     scan=["127.0.0.1"], disco_port=self.udp)
+
+    def test_the_answer_of_the_real_agent_code_proves_its_token(self):
+        # Made by agent/disco.h, built for this machine and for a 68020.
+        data = bytes.fromhex("414d494102011ea800000609031425364758697a8b9cadbecfe0f1020a00000541d46cf9eb84752c1ed7c3d888a6157bf251411fe57d231f7ee76c4652ff48f0302e32322e30616d69676131323030")
+        nonce = bytes((i * 17 + 3) & 255 for i in range(16))
+        a = amiga.disco_parse(data, nonce, "10.0.0.5")
+        self.assertEqual((a.port, a.tlsport, a.version, a.name, a.has_token),
+                         (7848, 0, "0.22.0", "amiga1200", True))
+        self.assertTrue(a.proves("geheim"))
+        self.assertFalse(a.proves("geheim2"))
+        self.assertFalse(a.proves(""))
+        # What this side makes for the fake agent is the same, byte for byte.
+        self.assertEqual(amiga.disco_answer(amiga.disco_question(nonce), "geheim", 7848, 0,
+                                            "0.22.0", "amiga1200", "10.0.0.5"), data)
+        # Another question, or a changed answer, is not taken.
+        self.assertIsNone(amiga.disco_parse(data, bytes(16), "10.0.0.5"))
+        changed = bytearray(data)
+        changed[7] ^= 1
+        self.assertFalse(amiga.disco_parse(bytes(changed), nonce, "10.0.0.5").proves("geheim"))
+
+    def test_an_answer_handed_on_from_another_address_is_not_taken(self):
+        # Somebody passes the question on to the agent and hands its answer
+        # back from his own address, to be taken for it and be sent the token.
+        nonce = bytes(range(16))
+        real = amiga.disco_answer(amiga.disco_question(nonce), "geheim", 7848, 0, "0.22.0", "a", "10.0.0.5")
+        self.assertTrue(amiga.disco_parse(real, nonce, "10.0.0.5").proves("geheim"))
+        self.assertIsNone(amiga.disco_parse(real, nonce, "10.0.0.66"))
+        self.assertIsNone(amiga.disco_parse(real, nonce, "not an address"))
+        # Writing his own address into it breaks the signature.
+        forged = real[:28] + bytes([10, 0, 0, 66]) + real[32:]
+        self.assertFalse(amiga.disco_parse(forged, nonce, "10.0.0.66").proves("geheim"))
+        # An agent that could not tell its own address is taken by nobody.
+        blank = amiga.disco_answer(amiga.disco_question(nonce), "geheim", 7848, 0, "0.22.0", "a", "0.0.0.0")
+        self.assertIsNone(amiga.disco_parse(blank, nonce, "10.0.0.5"))
+
+    def test_auto_does_not_follow_an_answer_that_names_another_address(self):
+        self.disco.close()
+        self.disco = fake_agent.serve_discovery("127.0.0.1", self.udp, self.port, self.token,
+                                                address="10.0.0.5")
+        with self.assertRaises(AmigaUnreachable) as cm:
+            self.auto().ping()
+        self.assertIn("no agent answered", str(cm.exception))
+
+    def test_a_short_question_gets_no_answer(self):
+        self.assertIsNone(amiga.disco_answer(amiga.disco_question(bytes(16))[:127], "t", 1, 0, "v", "n"))
+        self.assertIsNone(amiga.disco_answer(b"XMIQ" + bytes(124), "t", 1, 0, "v", "n"))
+
+    def test_auto_finds_the_agent_and_takes_its_port(self):
+        ami = self.auto(port=1)                 # the port it was given is wrong
+        self.assertTrue(ami.auto)
+        self.assertEqual(ami.host, "")
+        self.assertIn("fake_agent", ami.ping())
+        self.assertEqual((ami.host, ami.port), ("127.0.0.1", self.port))
+
+    def test_an_agent_with_another_token_is_not_taken(self):
+        ami = self.auto(token="falsch")
+        with self.assertRaises(AmigaUnreachable) as cm:
+            ami.ping()
+        self.assertIn("none of them holds AMIGA_TOKEN", str(cm.exception))
+        self.assertEqual(ami.host, "")
+
+    def test_without_a_token_an_agent_that_wants_one_is_not_taken(self):
+        ami = self.auto(token="")
+        with self.assertRaises(AmigaUnreachable) as cm:
+            ami.ping()
+        self.assertIn("set AMIGA_TOKEN", str(cm.exception))
+
+    def test_nobody_there_is_said_with_a_hint(self):
+        ami = Amiga("auto", 1, token=self.token, timeout=10, scan=["127.0.0.1"],
+                    disco_port=free_udp_port())
+        with self.assertRaises(AmigaUnreachable) as cm:
+            ami.ping()
+        self.assertIn("no agent answered", str(cm.exception))
+        self.assertIn("AMIGA_HOST=auto", str(cm.exception))
+
+    def test_two_agents_with_one_token_are_not_chosen_between(self):
+        nonce = bytes(16)
+        q = amiga.disco_question(nonce)
+        one = amiga.disco_parse(amiga.disco_answer(q, "geheim", 7846, 0, "0.22.0", "a", "10.0.0.5"), nonce, "10.0.0.5")
+        two = amiga.disco_parse(amiga.disco_answer(q, "geheim", 7846, 0, "0.22.0", "b", "10.0.0.9"), nonce, "10.0.0.9")
+        other = amiga.disco_parse(amiga.disco_answer(q, "anders", 7846, 0, "0.22.0", "c", "10.0.0.7"), nonce, "10.0.0.7")
+        found, why = amiga.disco_choose([one, other], "geheim")
+        self.assertEqual(found.host, "10.0.0.5")
+        found, why = amiga.disco_choose([one, two, other], "geheim")
+        self.assertIsNone(found)
+        self.assertIn("10.0.0.5:7846 (a), 10.0.0.9:7846 (b)", why)
+        self.assertIn("Set AMIGA_HOST", why)
+
+    def test_the_agent_is_found_again_under_another_address(self):
+        ami = self.auto()
+        ami.ping()
+        # The agent it found goes away; another one, with the same token,
+        # answers the question from now on.
+        self.disco.close()
+        port2 = free_port()
+        srv2, _ = fake_agent.serve("127.0.0.1", port2, self.root, self.token)
+        self.addCleanup(lambda: (srv2.shutdown(), srv2.server_close()))
+        gone = free_port()
+        ami.port = gone                          # nobody listens there any more
+        self.disco = fake_agent.serve_discovery("127.0.0.1", self.udp, port2, self.token)
+        ami._last_discovery = 0.0
+        self.assertIn("fake_agent", ami.ping())
+        self.assertEqual(ami.port, port2)
+
+    def test_a_search_is_not_repeated_at_once(self):
+        ami = Amiga("auto", 1, token=self.token, timeout=10, scan=["127.0.0.1"],
+                    disco_port=free_udp_port())
+        self.assertFalse(ami.discover())
+        self.assertFalse(ami.discover())         # too soon: not asked again
+        self.assertEqual(ami.asked, "no agent answered")
+
+    def test_the_signed_answer_is_taken_before_any_sweep(self):
+        ami = Amiga("auto", 1, token=self.token, timeout=10, scan=["127.0.0.1"],
+                    sweep=True, disco_port=self.udp)
+        with mock.patch("amiga._looks_like_agent", side_effect=AssertionError("swept")):
+            self.assertIn("fake_agent", ami.ping())
+        self.assertEqual(ami.port, self.port)
+
+    def test_a_fixed_host_never_searches(self):
+        ami = Amiga("127.0.0.1", free_port(), token=self.token, timeout=2,
+                    scan=["127.0.0.1"], disco_port=self.udp)
+        self.assertFalse(ami.auto)
+        with self.assertRaises(AmigaUnreachable) as cm:
+            ami.ping()
+        self.assertNotIn("auto", str(cm.exception))
 
 
 if __name__ == "__main__":

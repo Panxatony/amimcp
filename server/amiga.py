@@ -8,6 +8,7 @@ Amiga.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -252,7 +253,13 @@ def _frame(code: int, payload: bytes) -> bytes:
 
 
 AUTO_HOST = "auto"
-DISCOVERY_MIN_INTERVAL = 10.0  # seconds between rescans after a failure
+DISCOVERY_MIN_INTERVAL = 10.0  # seconds between two searches after a failure
+
+# -- the sweep: for agents that do not answer discovery -------------------------
+#
+# Every address of a /24 is tried for something that answers a PING like an
+# agent. It proves nothing about who answered, and the token is sent to it, so
+# AMIGA_HOST=auto does this only when asked to (AMIGA_SWEEP=on).
 
 
 def local_networks() -> list[str]:
@@ -341,6 +348,180 @@ def discover_agents(port: int = 7846, networks: list[str] | None = None,
         return [ip for ip, found in zip(targets, answers) if found], nets
 
 
+# -- discovery (agent 0.22, PROTOCOL.md "Discovery") ---------------------------
+#
+# One UDP packet asks everybody on the network who is there. An agent answers
+# with its ports, version and name, signed with its token: whoever knows the
+# token sees that this is its agent, and the token never travels.
+
+DISCO_PORT = 7846
+DISCO_ASK = 128                 # a question is as long as the longest answer
+DISCO_FORMAT = 2                # 2: the answer names the agent's own address, signed
+DISCO_LABEL = b"amiagent-discovery-2"
+
+
+@dataclass
+class Found:
+    """What one agent answered."""
+    host: str
+    port: int
+    tlsport: int                # 0: none
+    version: str
+    name: str
+    has_token: bool
+    signed: bytes
+    mac: bytes
+
+    def proves(self, token: str) -> bool:
+        """True when the agent signed this answer with `token`. An agent
+        without a token proves nothing."""
+        if not self.has_token or not token:
+            return False
+        want = hmac.new(token.encode("latin-1"), self.signed, hashlib.sha256).digest()
+        return hmac.compare_digest(want, self.mac)
+
+
+def disco_question(nonce: bytes) -> bytes:
+    return (b"AMIQ" + bytes([DISCO_FORMAT, 0, 0, 0]) + nonce[:16]).ljust(DISCO_ASK, b"\0")
+
+
+def disco_answer(question: bytes, token: str, port: int, tlsport: int,
+                 version: str, name: str, address: str = "127.0.0.1") -> bytes | None:
+    """The answer an agent gives - what agent/disco.h does, for the fake agent
+    and the tests. None for what an agent does not answer. `address` is the
+    one the agent takes for its own."""
+    if len(question) < DISCO_ASK or question[:4] != b"AMIQ" or question[4] != DISCO_FORMAT:
+        return None
+    v, n = version.encode("latin-1")[:15], name.encode("latin-1")[:48]
+    head = (b"AMIA" + bytes([DISCO_FORMAT, (1 if token else 0) | (2 if tlsport else 0)])
+            + struct.pack(">HHBB", port, tlsport, len(v), len(n)) + question[8:24]
+            + socket.inet_aton(address))
+    mac = hmac.new(token.encode("latin-1"), DISCO_LABEL + head + v + n, hashlib.sha256).digest()
+    return head + mac + v + n
+
+
+def disco_parse(data: bytes, nonce: bytes, host: str) -> Found | None:
+    """Read an answer that came from `host`; None for anything that is not
+    one to this question, or that names another address than the one it came
+    from: somebody may have passed the question on to the agent and handed its
+    answer back, to be taken for it and be sent the token."""
+    if not 64 <= len(data) <= DISCO_ASK or data[:4] != b"AMIA" or data[4] != DISCO_FORMAT:
+        return None
+    flags = data[5]
+    port, tlsport, vlen, nlen = struct.unpack(">HHBB", data[6:12])
+    if len(data) != 64 + vlen + nlen or data[12:28] != nonce or port == 0:
+        return None
+    try:
+        if socket.inet_aton(host) != data[28:32]:
+            return None
+    except OSError:
+        return None
+    text = data[64:]
+    return Found(host=host, port=port, tlsport=tlsport if flags & 2 else 0,
+                 version=text[:vlen].decode("latin-1"), name=text[vlen:].decode("latin-1"),
+                 has_token=bool(flags & 1), signed=DISCO_LABEL + data[:32] + text, mac=data[32:64])
+
+
+def broadcast_addresses() -> list[str]:
+    """Where a question to everybody goes: the limited broadcast address, and
+    the last address of the /24 this machine's default route leaves from. The
+    standard library does not tell the netmask, so the second one is a guess
+    that costs one packet when it is wrong. AMIGA_SCAN names others."""
+    out = ["255.255.255.255"]
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))       # sends nothing; only picks a route
+            mine = s.getsockname()[0]
+        if not mine.startswith("127."):
+            out.append(mine.rsplit(".", 1)[0] + ".255")
+    except OSError:
+        pass
+    return out
+
+
+def ask_agents(targets: list[str] | None = None, port: int = DISCO_PORT,
+             wait: float = 1.0) -> list[Found]:
+    """Ask, and collect the answers of `wait` seconds: one per agent. A
+    target is a broadcast address or a single one, which also works across
+    routers."""
+    nonce = os.urandom(16)
+    question = disco_question(nonce)
+    found: dict[tuple[str, int], Found] = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+
+        def ask() -> None:
+            for t in targets or broadcast_addresses():
+                try:
+                    s.sendto(question, (t.strip(), port))
+                except OSError:
+                    pass                      # no route to that one
+
+        ask()
+        end = time.monotonic() + wait
+        again = time.monotonic() + min(0.35, wait / 2)   # UDP may lose one
+        while True:
+            now = time.monotonic()
+            if again and now >= again:
+                ask()
+                again = 0.0
+            if now >= end:
+                break
+            s.settimeout(max(0.01, min(end, again or end) - now))
+            try:
+                data, addr = s.recvfrom(512)
+            except socket.timeout:
+                continue
+            except OSError:
+                continue
+            a = disco_parse(data, nonce, addr[0])
+            if a is not None:
+                found.setdefault((a.host, a.port), a)
+    return sorted(found.values(), key=lambda a: (a.host, a.port))
+
+
+def disco_choose(found: list[Found], token: str) -> tuple[Found | None, str]:
+    """The agent to talk to, and a sentence about the outcome. With a token:
+    the one that proves it. Without: the one that runs without a token. Never
+    a pick among several - then the address has to be given."""
+    if token:
+        mine = [a for a in found if a.proves(token)]
+        others = len(found) - len(mine)
+        if not mine:
+            return None, (f"{others} agent(s) answered, none of them holds AMIGA_TOKEN" if others
+                          else "no agent answered")
+    else:
+        mine = [a for a in found if not a.has_token]
+        if not mine:
+            return None, (f"{len(found)} agent(s) answered, all of them want a token: set AMIGA_TOKEN"
+                          if found else "no agent answered")
+    if len(mine) > 1:
+        where = ", ".join(f"{a.host}:{a.port}" + (f" ({a.name})" if a.name else "") for a in mine)
+        what = "hold AMIGA_TOKEN" if token else "run without a token"
+        return None, f"{len(mine)} agents {what}: {where}. Set AMIGA_HOST to the one you mean"
+    a = mine[0]
+    return a, f"amiagent {a.version} at {a.host}:{a.port}" + (f" ({a.name})" if a.name else "")
+
+
+def ask_targets(networks: list[str]) -> list[str]:
+    """Where the question goes for AMIGA_SCAN entries: a single address as it
+    is, a /24 ("192.168.1", "192.168.1.0/24") as its broadcast address.
+    Raises ValueError like _scan_targets for anything else."""
+    _scan_targets(networks)
+    out: list[str] = []
+    for entry in networks:
+        net = entry.strip()
+        if not net:
+            continue
+        if net.count(".") == 2 and "/" not in net:
+            net += ".0/24"
+        elif net.endswith(".0") and "/" not in net:
+            net += "/24"
+        parsed = ipaddress.IPv4Network(net, strict=False)
+        out.append(str(parsed.network_address if parsed.prefixlen == 32 else parsed.broadcast_address))
+    return list(dict.fromkeys(out))
+
+
 class Amiga:
     """One connection per request.
 
@@ -351,11 +532,16 @@ class Amiga:
     """
 
     def __init__(self, host: str, port: int = 7846, token: str = "", timeout: float = 30.0,
-                 client: str | None = None, scan: list[str] | None = None):
-        # host="auto": find the agent on the LAN (see discover_agent) the first
-        # time it is needed, and again if it stops answering — an Amiga on DHCP
-        # may come back under a new address. `scan` narrows the search to the
-        # given networks instead of every local /24.
+                 client: str | None = None, scan: list[str] | None = None,
+                 sweep: bool = False, disco_port: int = DISCO_PORT):
+        # host="auto": find the agent on the LAN the first time it is needed,
+        # and again if it stops answering — an Amiga on DHCP may come back
+        # under a new address. The network is asked by UDP for the agent that
+        # proves our token (ask_agents); its port comes with the answer.
+        # `sweep` adds the search for agents that do not answer that question
+        # (discover_agents): it tries every address, and the token then goes
+        # to whatever answered like an agent. `scan` narrows both to the given
+        # networks or addresses.
         self.auto = host.strip().lower() == AUTO_HOST
         self.host = "" if self.auto else host
         self.port = port
@@ -373,6 +559,10 @@ class Amiga:
         self.transport = "none"
         self._tls_retry_at = 0.0
         self.scan = scan
+        self.sweep = sweep
+        self.disco_port = disco_port
+        self.tlsport = 0                # 0: port + 1
+        self.asked = ""                 # what asking by UDP came to
         self.searched: list[str] = []
         self.candidates: list[str] = []
         self.scan_error = ""
@@ -381,46 +571,64 @@ class Amiga:
     # -- discovery --------------------------------------------------------
 
     def discover(self, force: bool = False) -> bool:
-        """Look for the agent on the LAN; True if exactly one was found.
+        """Look for the agent on the LAN; True if it was found.
 
-        With several there is no telling which Amiga is meant, so none is taken.
+        First the network is asked for the agent that holds our token. Only
+        with `sweep`, and only if that found nothing, every address is tried
+        for something that answers like an agent. With several there is no
+        telling which Amiga is meant, so none is taken.
 
-        Rate-limited so that a long outage does not cost a full subnet scan on
-        every single call.
+        Rate-limited so that a long outage does not cost a search on every
+        single call.
         """
         now = time.monotonic()
-        if not force and now - self._last_discovery < DISCOVERY_MIN_INTERVAL:
+        if not force and self._last_discovery and now - self._last_discovery < DISCOVERY_MIN_INTERVAL:
             return False
         self._last_discovery = now
-        self.candidates, self.scan_error = [], ""
+        self.candidates, self.searched, self.scan_error = [], [], ""
         try:
-            self.candidates, self.searched = discover_agents(self.port, self.scan)
+            targets = ask_targets(self.scan) if self.scan else None
         except ValueError as e:
             self.scan_error = str(e)
+            return False
+        found, self.asked = disco_choose(ask_agents(targets, self.disco_port), self.token)
+        if found is not None:
+            self.host, self.port, self.tlsport = found.host, found.port, found.tlsport
+            return True
+        if not self.sweep:
+            return False
+        self.candidates, self.searched = discover_agents(self.port, self.scan)
         if len(self.candidates) != 1:
             return False
-        self.host = self.candidates[0]
+        self.host, self.tlsport = self.candidates[0], 0
         return True
 
     def _unreachable_hint(self) -> str:
-        if self.auto:
-            if self.scan_error:
-                return self.scan_error
-            if len(self.candidates) > 1:
-                return (f"AMIGA_HOST=auto found several amiagents on port {self.port} "
-                        f"({', '.join(self.candidates)}) and will not guess. "
-                        "Set AMIGA_HOST to the one you mean, or narrow AMIGA_SCAN to it.")
-            nets = ", ".join(f"{n}.0/24" if n.count(".") == 2 else n for n in self.searched) or "no network"
-            return (f"AMIGA_HOST=auto found no amiagent on port {self.port} in {nets}. "
-                    "Is the Amiga on, is its TCP stack up, and is amiagent running? "
-                    "AMIGA_SCAN=192.168.x.0/24 narrows or redirects the search.")
-        return "Is the Amiga on, is its TCP stack up, and is amiagent running?"
+        if not self.auto:
+            return "Is the Amiga on, is its TCP stack up, and is amiagent running?"
+        if self.scan_error:
+            return self.scan_error
+        asked = f"AMIGA_HOST=auto: {self.asked or 'not searched yet'}."
+        if not self.sweep:
+            return (f"{asked} Is the Amiga on, its TCP stack up and amiagent running, "
+                    "without NODISCOVER? Only an agent that answers discovery is found this "
+                    "way: give an older one a fixed AMIGA_HOST, or set AMIGA_SWEEP=on to try "
+                    "every address, which sends AMIGA_TOKEN to whatever answers like an agent. "
+                    "AMIGA_SCAN=<address> asks one address, e.g. behind a router.")
+        if len(self.candidates) > 1:
+            return (f"{asked} The sweep found several amiagents on port {self.port} "
+                    f"({', '.join(self.candidates)}) and will not guess. "
+                    "Set AMIGA_HOST to the one you mean, or narrow AMIGA_SCAN to it.")
+        nets = ", ".join(f"{n}.0/24" if n.count(".") == 2 else n for n in self.searched) or "no network"
+        return (f"{asked} The sweep found no amiagent on port {self.port} in {nets}. "
+                "Is the Amiga on, is its TCP stack up, and is amiagent running? "
+                "AMIGA_SCAN=192.168.x.0/24 narrows or redirects the search.")
 
     # -- plumbing ---------------------------------------------------------
 
     def _connect_tls(self) -> socket.socket | None:
         """A pinned TLS connection on port+1, or None if the agent offers none."""
-        tlsport = self.port + 1
+        tlsport = self.tlsport or self.port + 1
         try:
             raw = socket.create_connection((self.host, tlsport),
                                            timeout=min(self.timeout, 3.0))
@@ -501,8 +709,8 @@ class Amiga:
         except OSError as e:
             if self.auto:
                 # The address we found earlier may be stale: look again, once.
-                stale = self.host
-                if self.discover() and self.host != stale:
+                stale = (self.host, self.port)
+                if self.discover() and (self.host, self.port) != stale:
                     self._tls_retry_at = 0.0
                     try:
                         return self._connect()

@@ -1311,9 +1311,10 @@ def build_client() -> Amiga:
         timeout=float(os.environ.get("AMIGA_TIMEOUT", "30")),
         client=default_client_name(),
         scan=[n for n in scan_env.split(",") if n.strip()] or None,
+        sweep=os.environ.get("AMIGA_SWEEP", "off").lower() == "on",
     )
     if ami.auto:
-        # Do the first scan now so the host shows up in the server
+        # Do the first search now so the host shows up in the server
         # description, and so a missing Amiga is logged at startup rather
         # than on the first tool call.
         if ami.discover(force=True):
@@ -1342,7 +1343,7 @@ def default_client_name() -> str:
 
 def probe(ami: Amiga) -> int:
     """Connectivity check that bypasses MCP entirely."""
-    print(f"Probing amiagent at {ami.host}:{ami.port} ...")
+    print(f"Probing amiagent at {ami.host or '(auto)'}:{ami.port} ...")
     try:
         print("  ping:", ami.ping().strip())
         info = ami.system_info()
