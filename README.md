@@ -400,7 +400,10 @@ one.
 installed, build the agent with
 `make SSL=1 AMISSL_SDK=/path/to/AmiSSL/Developer CPU=68020` and it opens a second,
 encrypted listener (the plain port + 1), generating its own certificate as
-`amiagent.pem` next to the binary on first run. The default build has no TLS. The
+`amiagent.pem` next to the binary on first run. The agent lets AmiSSL check the key
+it made, and a key in a file that is already there; if the check fails it says so
+and stays plain. `SSLTRACE=1` beside `SSL=1` builds an agent that writes each step
+of this start to `amiagent-tls.log` next to the binary. The default build has no TLS. The
 bundled clients amifleet and Amiga Imager try TLS first and fall back to plain
 automatically, pinning the agent's self-signed certificate trust-on-first-use
 (like SSH).
