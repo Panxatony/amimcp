@@ -27,7 +27,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server"))
 
 from amiga import (  # noqa: E402
-    CMD_AS, CMD_CLAIM, CMD_LAST, CMD_LEASES, CMD_LOAD, CMD_RELEASE, CLAIM_PREEMPT, SHOTF_HAM,
+    CMD_AS, CMD_CLAIM, CMD_CLIPGET, CMD_CLIPPUT, CMD_LAST, CMD_LEASES, CMD_LOAD, CMD_RELEASE, CLAIM_PREEMPT, SHOTF_HAM,
     CMD_ABANDON, CMD_AUTH, CMD_BREAK, CMD_EXEC, CMD_GET, CMD_GETRANGE, CMD_INFO, CMD_INPUT,
     CMD_LIST, CMD_PUTRANGE, CMD_REBOOT, CMD_HASH, CMD_PING, CMD_POINTER, CMD_PUT, CMD_SCREENS, CMD_SHOT, HDRLEN,
     IN_BUTTON, IN_CLICK, IN_HOME, IN_KEY, IN_MOVE, IN_RMOVE, IN_SCRIPT,
@@ -37,6 +37,8 @@ from amiga import (  # noqa: E402
 # Every input event the fake agent is asked to inject, so tests can assert on
 # what would have reached input.device.
 INPUT_LOG: list[tuple] = []
+# What is on the clipboard.
+CLIP = [b""]
 TRUECOLOR = False
 # Set the unused high bits of every chunky pixel, as an agent before 0.13.2
 # did on a planar screen shallower than 8 (uncleared temp bitmap planes).
@@ -517,6 +519,14 @@ class Handler(socketserver.BaseRequestHandler):
                 self.reply(ST_OK, b"fake_agent 0.1.0  AmigaOS dos.library 40\n")
             elif code == CMD_INFO:
                 self.reply(ST_OK, fake_info())
+            elif code == CMD_CLIPGET:
+                self.reply(ST_OK, CLIP[0])
+            elif code == CMD_CLIPPUT:
+                if not body or 0 in body:
+                    self.reply(ST_ERR, b"CLIPPUT needs text")
+                else:
+                    CLIP[0] = bytes(body)
+                    self.reply(ST_OK, b"")
             elif code == CMD_SHOT:
                 region = struct.unpack(">HHHHB", body[:9]) if len(body) >= 9 else None
                 self.reply(ST_OK, fake_ham_shot(region) if HAM

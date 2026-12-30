@@ -179,6 +179,9 @@ proves that it holds the token without sending it. That is for an Amiga whose
 address changes with DHCP. `NODISCOVER` switches it off; `PROTOCOL.md` has the
 packets and what this does not protect against.
 
+From 0.20 a client can read and set the text on the Amiga's **clipboard**
+(`CLIPGET`, `CLIPPUT`). The agent never looks at the clipboard by itself.
+
 amiagent is a **commodity** (0.17+): it is listed in *Exchange*, where
 unticking *Active* **pauses** the machine — every command is refused with a
 "paused" answer until you tick it again — and *Remove* stops the agent.

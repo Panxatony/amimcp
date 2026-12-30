@@ -88,6 +88,16 @@ class TestWireProtocol(Base):
         self.assertEqual([p["cmd"] for p in last["prev"]], ["INFO", "PUTRANGE"])
         self.assertEqual(last["prev"][1]["fast"], "900000")
 
+    def test_clipboard_there_and_back(self):
+        self.assertEqual(self.ami.clip_get(), "")
+        self.ami.clip_put("Gr\u00f6\u00dfe 12\nzweite Zeile")
+        self.assertEqual(self.ami.clip_get(), "Gr\u00f6\u00dfe 12\nzweite Zeile")
+        with self.assertRaises(UnicodeEncodeError):
+            self.ami.clip_put("\u65e5\u672c")
+        with self.assertRaises(Exception):
+            self.ami.clip_put("")
+        self.assertEqual(self.ami.clip_get(), "Gr\u00f6\u00dfe 12\nzweite Zeile")
+
     def test_system_info(self):
         info = self.ami.system_info()
         self.assertEqual(info["cpu"], "68030")
