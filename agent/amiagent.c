@@ -3114,6 +3114,19 @@ static void input_post(struct InputEvent *ie)
  * driver after them, without special cases. Measured after: all five land on
  * the pixel asked for (SuperHires to the nearest even X, the pointer's own
  * granularity there). */
+/* Which mouse buttons the client holds down. A real mouse says so in the
+ * qualifier of every event while a button is held, and a program that reads
+ * raw input goes by that: without it the console never saw a drag and marked
+ * no text, though Intuition, which keeps its own count, dragged windows. */
+static UWORD g_held = 0;
+
+static UWORD held_bit(UBYTE button)
+{
+    if (button == IN_BTN_RIGHT) return IEQUALIFIER_RBUTTON;
+    if (button == IN_BTN_MIDDLE) return IEQUALIFIER_MIDBUTTON;
+    return IEQUALIFIER_LEFTBUTTON;
+}
+
 static void input_move(WORD x, WORD y)
 {
     struct InputEvent ie;
@@ -3144,6 +3157,7 @@ static void input_move(WORD x, WORD y)
 
     ie_init(&ie);
     ie.ie_Class = IECLASS_POINTERPOS;   /* monitor mouse ticks, scaled above */
+    ie.ie_Qualifier = g_held;
     ie.ie_X = x;
     ie.ie_Y = y;
     input_post(&ie);
@@ -3166,7 +3180,7 @@ static void input_rmove_once(WORD dx, WORD dy)
     ie_init(&ie);
     ie.ie_Class = IECLASS_RAWMOUSE;
     ie.ie_Code = IECODE_NOBUTTON;
-    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE | g_held;
     ie.ie_X = dx;
     ie.ie_Y = dy;
     input_post(&ie);
@@ -3213,8 +3227,10 @@ static void input_button(UBYTE button, int down)
     ie_init(&ie);
     ie.ie_Class = IECLASS_RAWMOUSE;
     ie.ie_Code = button_code(button) | (down ? 0 : IECODE_UP_PREFIX);
+    if (down) g_held |= held_bit(button);
+    else      g_held &= (UWORD)~held_bit(button);
     /* Relative-mouse with a zero delta: a button change and nothing else. */
-    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE | g_held;
     ie.ie_X = 0;
     ie.ie_Y = 0;
     input_post(&ie);
