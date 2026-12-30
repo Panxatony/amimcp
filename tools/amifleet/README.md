@@ -71,7 +71,9 @@ In English and German.
   on the Amiga: VNC-DES auth, incremental updates, live mouse + keyboard. If
   AmiVNC isn't installed, the window offers to install it with `amipkg install
   amivnc` on request. Needs a standard Intuition/RTG screen (planar or
-  8/16/32-bit RTG); for anything else, use **Screen** above. amifleet gives
+  8/16/32-bit RTG); for anything else, use **Screen** above. The AmiVNC that
+  amipkg installs also needs an FPU, so on an Amiga without one the window
+  warns before it installs or starts it. amifleet gives
   each Amiga a VNC password of its own and keeps it in the keychain. AmiVNC
   keeps running after the window closes, and anybody in your network can reach
   its port, so this password is all that guards it.

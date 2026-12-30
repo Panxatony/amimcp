@@ -11,7 +11,7 @@ import AmigaKit
 @MainActor
 final class RFBSession: ObservableObject {
     enum Phase: Equatable {
-        case checking, needsInstall, installing, starting, streaming, offline(String)
+        case checking, noFPU, needsInstall, installing, starting, streaming, offline(String)
     }
     @Published var phase: Phase = .checking
     @Published var image: CGImage?
@@ -68,8 +68,25 @@ final class RFBSession: ObservableObject {
         client?.close(); client = nil
     }
 
+    /// The user has read that this Amiga has no FPU and wants AmiVNC all the same.
+    private var withoutFPU = false
+
+    /// Start although the Amiga has no FPU: for an AmiVNC that needs none.
+    func startWithoutFPU() {
+        withoutFPU = true
+        Task { await bringUp() }
+    }
+
     private func bringUp() async {
         phase = .checking; statusLine = Language.t("checking AmiVNC on \(machine.host)…", "prüfe AmiVNC auf \(machine.host)…")
+        // The AmiVNC that amipkg installs uses the FPU. Without one it ends in
+        // a line-F error, and that has taken a whole Amiga down: ask first,
+        // before anything of it is run, the password call included.
+        if !withoutFPU, let info = try? await machine.client.info(), AmigaHardware.lacksFPU(info) {
+            phase = .noFPU
+            statusLine = Language.t("\(machine.name) has no FPU", "\(machine.name) hat keine FPU")
+            return
+        }
         if await VNCLauncher.isInstalled(machine.client) {
             await launchAndStream()
         } else {
@@ -423,6 +440,8 @@ struct RFBView: View {
                     .overlay(alignment: .topLeading) { cursorOverlay(displayed: displayed) }
                 RFBInputView(session: session, displayed: displayed, screenSize: session.screenSize)
                     .frame(width: displayed.width, height: displayed.height)
+            case .noFPU:
+                fpuPrompt
             case .needsInstall:
                 installPrompt
             case .offline(let why):
@@ -472,6 +491,19 @@ struct RFBView: View {
                 .font(theme.font(11)).foregroundColor(.white.opacity(0.8))
             Button(t("Install AmiVNC", "AmiVNC installieren")) { session.installAndStart() }
                 .themedButton()
+        }
+        .padding(24)
+    }
+
+    private var fpuPrompt: some View {
+        VStack(spacing: 12) {
+            Text(t("\(machine.name) has no FPU", "\(machine.name) hat keine FPU"))
+                .font(theme.font(13)).bold().foregroundColor(.white)
+            Text(t("The AmiVNC that amipkg installs needs an FPU. Without one it stops with a program failure (8000000B), and it can take the whole Amiga down.\n\nThe Screen window shows this Amiga without AmiVNC.",
+                   "Das AmiVNC, das amipkg installiert, braucht eine FPU. Ohne sie endet es mit einem Programmfehler (8000000B) und kann den ganzen Amiga mitreißen.\n\nDas Bildschirm-Fenster zeigt diesen Amiga auch ohne AmiVNC."))
+                .font(theme.font(11)).foregroundColor(.white.opacity(0.85))
+                .multilineTextAlignment(.center).frame(maxWidth: 460)
+            Button(t("Start Anyway", "Trotzdem starten")) { session.startWithoutFPU() }.themedButton()
         }
         .padding(24)
     }
