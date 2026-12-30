@@ -169,7 +169,13 @@ you backgrounded it, find it with `Status` and `Break <n> C`.
 Options: `PORT/N` (default 7846), `TOKEN/K`, `QUIET/S`, `VERBOSE/S`,
 `STARTDELAY/N/K` (seconds to wait before starting — after a reset, say),
 `WAITNET/N/K` (keep trying for a TCP/IP stack that comes up later, in seconds),
-`CX_PRIORITY/N/K` (its priority as a commodity).
+`CX_PRIORITY/N/K` (its priority as a commodity), `NODISCOVER/S`.
+
+From 0.22 the agent can be **found on the network**: it answers a question sent
+by UDP to port 7846, also as a broadcast, with its ports, version and name, and
+proves that it holds the token without sending it. That is for an Amiga whose
+address changes with DHCP. `NODISCOVER` switches it off; `PROTOCOL.md` has the
+packets and what this does not protect against.
 
 amiagent is a **commodity** (0.17+): it is listed in *Exchange*, where
 unticking *Active* **pauses** the machine — every command is refused with a
@@ -196,6 +202,7 @@ icon, *Icons/Information*, and edit:
 | `STARTDELAY=10` | wait that many seconds before starting (0.17+) |
 | `WAITNET=60` | wait up to that long for the TCP/IP stack (0.17+) |
 | `CX_PRIORITY=0` | commodity priority (0.17+) |
+| `NODISCOVER` | do not answer when a client looks for agents on the network (0.22+) |
 | `DONOTWAIT` | for a copy of the icon in `SYS:WBStartup` — read by Workbench, not by the agent |
 
 The shipped icon carries all four already, wrapped in parentheses —
