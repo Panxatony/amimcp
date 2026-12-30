@@ -1996,6 +1996,223 @@ static int do_load(int sock)
     return send_resp(sock, ST_OK, msg, n);
 }
 
+/* ------------------------------------------------------------------ *
+ * What it was like before a crash (LAST)
+ * ------------------------------------------------------------------ */
+
+/* After a crash the only thing known used to be when the Amiga last answered.
+ * Two things help. Exec keeps the last alert across the reset that follows it,
+ * and LAST passes that on. And with STATE=<file> the agent writes down, once a
+ * minute, how the machine was doing; what it finds there at its next start is
+ * the last word from before the crash.
+ *
+ * That file is off unless asked for: it means a write to a disk at regular
+ * intervals, and a crash in the middle of one leaves that disk to be
+ * validated. The few lines kept go by turns into <file>.a and <file>.b, so the
+ * one not being written is always whole, and each ends with a line that says
+ * so. */
+#define STATE_LINES   8
+#define STATE_LINELEN 120
+#define STATE_MIN     10            /* seconds, the shortest interval */
+#define STATE_GIVEUP  3             /* failed writes before leaving it be */
+#define STATE_MAXFILE (STATE_LINES * STATE_LINELEN + 96)
+
+static char g_state_path[100];      /* "" is off */
+static int g_state_every = 60;
+static char g_state_ring[STATE_LINES][STATE_LINELEN];
+static int g_state_count;
+static ULONG g_state_seq, g_state_at;
+static int g_state_on, g_state_bad;
+static char *g_state_prev;          /* the run before this one, as found */
+static UBYTE g_state_cmd;           /* the command served last */
+static char g_state_text[STATE_MAXFILE];
+
+static const char *cmd_name(UBYTE code);
+
+static ULONG task_count(void)
+{
+    struct ExecBase *sb = SysBase;
+    struct Node *n;
+    ULONG count = 1;                /* this one */
+    Disable();
+    for (n = sb->TaskReady.lh_Head; n->ln_Succ; n = n->ln_Succ) count++;
+    for (n = sb->TaskWait.lh_Head; n->ln_Succ; n = n->ln_Succ) count++;
+    Enable();
+    return count;
+}
+
+/* When the Amiga booted, by its own clock; 0 if that cannot be told. */
+static ULONG boot_secs(void)
+{
+    ULONG now = now_secs(), up = uptime_seconds();
+    return up && now > up ? now - up : 0;
+}
+
+static void state_name(char *out, ULONG seq)
+{
+    sprintf(out, "%s.%c", g_state_path, (seq & 1) ? 'b' : 'a');
+}
+
+/* The lines of one file, or NULL if it is not there or not whole. */
+static char *state_read(ULONG which, ULONG *seq)
+{
+    char name[sizeof g_state_path + 4], *text, *end, *body;
+    BPTR fh;
+    LONG got;
+
+    state_name(name, which);
+    fh = Open((STRPTR)name, MODE_OLDFILE);
+    if (!fh) return NULL;
+    text = AllocVec(STATE_MAXFILE + 1, MEMF_ANY);
+    if (!text) { Close(fh); return NULL; }
+    got = Read(fh, text, STATE_MAXFILE);
+    Close(fh);
+    if (got < 20) { FreeVec(text); return NULL; }
+    text[got] = '\0';
+
+    /* "amiagent-state 1 <seq>\n", the lines, "end <seq>\n". */
+    if (strncmp(text, "amiagent-state 1 ", 17) != 0) { FreeVec(text); return NULL; }
+    *seq = strtoul(text + 17, &body, 10);
+    if (*body != '\n') { FreeVec(text); return NULL; }
+    body++;
+    end = text + got - 1;
+    if (*end != '\n') { FreeVec(text); return NULL; }
+    while (end > body && end[-1] != '\n') end--;
+    if (strncmp(end, "end ", 4) != 0 || strtoul(end + 4, NULL, 10) != *seq) {
+        FreeVec(text);
+        return NULL;
+    }
+    *end = '\0';
+    memmove(text, body, (size_t)(end - body) + 1);
+    return text;
+}
+
+static void state_write(void)
+{
+    char name[sizeof g_state_path + 4];
+    BPTR fh;
+    LONG len;
+    int i, n;
+
+    g_state_seq++;
+    n = sprintf(g_state_text, "amiagent-state 1 %lu\n", (unsigned long)g_state_seq);
+    for (i = 0; i < g_state_count; i++) n += sprintf(g_state_text + n, "%s\n", g_state_ring[i]);
+    n += sprintf(g_state_text + n, "end %lu\n", (unsigned long)g_state_seq);
+
+    state_name(name, g_state_seq);
+    fh = Open((STRPTR)name, MODE_NEWFILE);
+    len = fh ? Write(fh, g_state_text, n) : -1;
+    if (fh) Close(fh);
+    if (len == n) { g_state_bad = 0; return; }
+    if (++g_state_bad == STATE_GIVEUP)
+        note("amiagent: cannot write %s, no more state is kept\n", name);
+}
+
+static void state_add(const char *line)
+{
+    if (g_state_count == STATE_LINES) {
+        memmove(g_state_ring[0], g_state_ring[1], (STATE_LINES - 1) * STATE_LINELEN);
+        g_state_count--;
+    }
+    strncpy(g_state_ring[g_state_count], line, STATE_LINELEN - 1);
+    g_state_ring[g_state_count][STATE_LINELEN - 1] = '\0';
+    g_state_count++;
+    state_write();
+}
+
+/* Between requests. */
+static void state_tick(void)
+{
+    char line[STATE_LINELEN];
+    ULONG now;
+
+    if (!g_state_on || g_state_bad >= STATE_GIVEUP) return;
+    now = now_secs();
+    if (now < g_state_at) g_state_at = now;         /* the clock was set back */
+    if (g_state_at && now - g_state_at < (ULONG)g_state_every) return;
+    g_state_at = now;
+    sprintf(line, "t=%lu boot=%lu chip=%lu fast=%lu largest=%lu tasks=%lu cmd=%s",
+            (unsigned long)now, (unsigned long)boot_secs(),
+            (unsigned long)AvailMem(MEMF_CHIP), (unsigned long)AvailMem(MEMF_FAST),
+            (unsigned long)AvailMem(MEMF_ANY | MEMF_LARGEST),
+            (unsigned long)task_count(), g_state_cmd ? cmd_name(g_state_cmd) : "-");
+    state_add(line);
+}
+
+/* Read what the run before left, then start afresh. */
+static void state_start(void)
+{
+    ULONG sa = 0, sb = 0;
+    char *a, *b;
+
+    if (!g_state_path[0]) return;
+    if (g_state_every < STATE_MIN) g_state_every = STATE_MIN;
+    a = state_read(0, &sa);
+    b = state_read(1, &sb);
+    if (a && b) {
+        if (sa > sb) { FreeVec(b); b = NULL; } else { FreeVec(a); a = NULL; }
+    }
+    g_state_prev = a ? a : b;
+    g_state_seq = a ? sa : b ? sb : 0;
+    g_state_on = 1;
+    state_tick();
+}
+
+/* A run that ended on purpose says so, or it would look like a crash. */
+static void state_stop(void)
+{
+    char line[STATE_LINELEN];
+    if (g_state_on && g_state_bad < STATE_GIVEUP) {
+        sprintf(line, "t=%lu boot=%lu stop=1", (unsigned long)now_secs(), (unsigned long)boot_secs());
+        state_add(line);
+    }
+    g_state_on = 0;
+    if (g_state_prev) { FreeVec(g_state_prev); g_state_prev = NULL; }
+}
+
+static int do_last(int sock)
+{
+    struct buf b;
+    char line[160];
+    struct ExecBase *sb = SysBase;
+    int ok = 1;
+
+    buf_init(&b);
+    /* -1 is "none since power-on". Exec carries it over a reset. */
+    if (sb->LastAlert[0] != -1 && sb->LastAlert[0] != 0) {
+        sprintf(line, "alert=%08lX\nalert_task=%08lX\n",
+                (unsigned long)sb->LastAlert[0], (unsigned long)sb->LastAlert[1]);
+        ok &= buf_str(&b, line);
+    }
+    sprintf(line, "now=%lu\nboot=%lu\n", (unsigned long)now_secs(), (unsigned long)boot_secs());
+    ok &= buf_str(&b, line);
+    if (g_state_on) {
+        sprintf(line, "state=%s\nevery=%d\n", g_state_path, g_state_every);
+        ok &= buf_str(&b, line);
+        if (g_state_bad >= STATE_GIVEUP) ok &= buf_str(&b, "state_error=cannot write\n");
+    } else {
+        ok &= buf_str(&b, "state=off\n");
+    }
+    if (g_state_prev) {
+        const char *p = g_state_prev;
+        while (*p) {
+            const char *e = strchr(p, '\n');
+            ULONG n = e ? (ULONG)(e - p) : (ULONG)strlen(p);
+            if (n > sizeof line - 8) n = sizeof line - 8;
+            strcpy(line, "prev=");
+            memcpy(line + 5, p, n);
+            line[5 + n] = '\n'; line[6 + n] = '\0';
+            ok &= buf_str(&b, line);
+            if (!e) break;
+            p = e + 1;
+        }
+    }
+    if (!ok) { buf_free(&b); return send_err(sock, "out of memory"); }
+    ok = send_resp(sock, ST_OK, b.p, b.len);
+    buf_free(&b);
+    return ok;
+}
+
 static int do_info(int sock)
 {
     struct buf b;
@@ -4391,6 +4608,7 @@ static const char *cmd_name(UBYTE code)
     case CMD_RELEASE:   return "RELEASE";
     case CMD_LEASES:    return "LEASES";
     case CMD_LOAD:      return "LOAD";
+    case CMD_LAST:      return "LAST";
     default:          return "?";
     }
 }
@@ -4592,7 +4810,8 @@ static void conn_run(struct conn *c, UBYTE *body, int beside)
     if (code == CMD_CLAIM)   { lease_seen(who); do_claim(sock, who, body, got); return; }
     if (code == CMD_RELEASE) { do_release(sock, who); return; }
     if (code == CMD_LEASES)  { lease_seen(who); do_leases(sock, who); return; }
-    if (code != CMD_PING && code != CMD_INFO && code != CMD_LOAD && code != CMD_HELLO &&
+    if (code != CMD_PING && code != CMD_INFO && code != CMD_LOAD && code != CMD_LAST &&
+        code != CMD_HELLO &&
         !lease_gate(sock, who))
         return;
 
@@ -4613,7 +4832,10 @@ static void conn_run(struct conn *c, UBYTE *body, int beside)
         return;
     }
 
-    if (!beside) board_begin(code, body, got, c->client);
+    if (!beside) {
+        board_begin(code, body, got, c->client);
+        g_state_cmd = code;
+    }
 
     switch (code) {
     case CMD_PING: do_ping(sock); break;
@@ -4624,6 +4846,7 @@ static void conn_run(struct conn *c, UBYTE *body, int beside)
     case CMD_LIST: do_list(sock, body, len); break;
     case CMD_INFO: do_info(sock); break;
     case CMD_LOAD: do_load(sock); break;
+    case CMD_LAST: do_last(sock); break;
     case CMD_SHOT: do_shot(sock, body, len); break;
     case CMD_HASH: do_hash(sock, body, len); break;
     case CMD_SCREENS: do_screens(sock); break;
@@ -4876,7 +5099,7 @@ static void serve_tls(int sock, const char *client)
 
 static const char *TEMPLATE = "PORT/N,TLSPORT/N,TOKEN/K,QUIET/S,VERBOSE/S,"
                               "STARTDELAY/N/K,WAITNET/N/K,CX_PRIORITY/N/K,"
-                              "NODISCOVER/S";
+                              "STATE/K,STATEEVERY/N/K,NODISCOVER/S";
 
 struct args {
     LONG *port;
@@ -4887,6 +5110,8 @@ struct args {
     LONG *startdelay;
     LONG *waitnet;
     LONG *cxpri;
+    STRPTR state;
+    LONG *stateevery;
     LONG nodiscover;
 };
 
@@ -4951,6 +5176,11 @@ static void wb_tooltypes(struct WBStartup *wbs, int *port, int *tlsport)
         if ((v = FindToolType(tt, (STRPTR)"STARTDELAY")) != NULL && v[0]) g_startdelay = atoi((const char *)v);
         if ((v = FindToolType(tt, (STRPTR)"WAITNET")) != NULL && v[0]) g_waitnet = atoi((const char *)v);
         if ((v = FindToolType(tt, (STRPTR)"CX_PRIORITY")) != NULL && v[0]) g_cxpri = atoi((const char *)v);
+        if ((v = FindToolType(tt, (STRPTR)"STATE")) != NULL && v[0]) {
+            strncpy(g_state_path, (const char *)v, sizeof g_state_path - 1);
+            g_state_path[sizeof g_state_path - 1] = '\0';
+        }
+        if ((v = FindToolType(tt, (STRPTR)"STATEEVERY")) != NULL && v[0]) g_state_every = atoi((const char *)v);
         if ((v = FindToolType(tt, (STRPTR)"NODISCOVER")) != NULL) g_nodiscover = tt_flag(v);
         if ((v = FindToolType(tt, (STRPTR)"VERBOSE")) != NULL && tt_flag(v)) g_quiet = 0;
         if ((v = FindToolType(tt, (STRPTR)"QUIET")) != NULL && tt_flag(v)) g_quiet = 1;
@@ -5172,7 +5402,7 @@ static void disco_poll(void)
  * The agent does one thing at a time, and that stays so. But where it only
  * waits - for the command of an EXEC, for an ARexx program - it looks at its
  * ports as well. A connection that
- * asks how things are (PING, INFO, LOAD, LEASES) or wants the command
+ * asks how things are (PING, INFO, LOAD, LAST, LEASES) or wants the command
  * stopped (BREAK, ABANDON) is answered there and then. Anything else is kept
  * with its command read, and runs when the long request is over, in the
  * order of arrival: for those nothing changes but where they wait.
@@ -5204,7 +5434,7 @@ static ULONG g_side_seq = 0;
  * state or tells the running command to stop, and is done at once. */
 static int side_light(UBYTE code)
 {
-    return code == CMD_PING || code == CMD_INFO || code == CMD_LOAD
+    return code == CMD_PING || code == CMD_INFO || code == CMD_LOAD || code == CMD_LAST
         || code == CMD_LEASES || code == CMD_BREAK || code == CMD_ABANDON;
 }
 
@@ -5445,6 +5675,11 @@ static __attribute__((noinline)) int agent_main(void)
         if (a.startdelay) g_startdelay = (int)*a.startdelay;
         if (a.waitnet) g_waitnet = (int)*a.waitnet;
         if (a.cxpri) g_cxpri = (int)*a.cxpri;
+        if (a.state) {
+            strncpy(g_state_path, (const char *)a.state, sizeof g_state_path - 1);
+            g_state_path[sizeof g_state_path - 1] = '\0';
+        }
+        if (a.stateevery) g_state_every = (int)*a.stateevery;
         if (a.nodiscover) g_nodiscover = 1;
         if (a.token) {
             strncpy(g_token, (const char *)a.token, sizeof g_token - 1);
@@ -5548,6 +5783,8 @@ static __attribute__((noinline)) int agent_main(void)
     }
 #endif
 
+    state_start();
+
     for (;;) {
         struct sockaddr_in ca;
         int cs, maxfd = -1;
@@ -5563,6 +5800,7 @@ static __attribute__((noinline)) int agent_main(void)
 
         jobs_tidy();
         rexxleft_reap();
+        state_tick();
 
         FD_ZERO(&rd);
         for (i = 0; i < 2; i++) {
@@ -5633,6 +5871,7 @@ static __attribute__((noinline)) int agent_main(void)
     board_close();
 
 out:
+    state_stop();
     load_stop();
     cx_close();
     rexxleft_close();       /* before the library base goes */

@@ -81,6 +81,13 @@ class TestWireProtocol(Base):
         self.assertNotIn("load", first)
         self.assertEqual(self.ami.load()["load"], "37")
 
+    def test_last_tells_what_came_before_a_crash(self):
+        last = self.ami.last()
+        self.assertEqual(last["alert"], "8100000F")
+        self.assertEqual(last["state"], "SYS:T/amiagent.state")
+        self.assertEqual([p["cmd"] for p in last["prev"]], ["INFO", "PUTRANGE"])
+        self.assertEqual(last["prev"][1]["fast"], "900000")
+
     def test_system_info(self):
         info = self.ami.system_info()
         self.assertEqual(info["cpu"], "68030")

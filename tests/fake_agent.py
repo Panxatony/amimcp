@@ -27,7 +27,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server"))
 
 from amiga import (  # noqa: E402
-    CMD_AS, CMD_CLAIM, CMD_LEASES, CMD_LOAD, CMD_RELEASE, CLAIM_PREEMPT, SHOTF_HAM,
+    CMD_AS, CMD_CLAIM, CMD_LAST, CMD_LEASES, CMD_LOAD, CMD_RELEASE, CLAIM_PREEMPT, SHOTF_HAM,
     CMD_ABANDON, CMD_AUTH, CMD_BREAK, CMD_EXEC, CMD_GET, CMD_GETRANGE, CMD_INFO, CMD_INPUT,
     CMD_LIST, CMD_PUTRANGE, CMD_REBOOT, CMD_HASH, CMD_PING, CMD_POINTER, CMD_PUT, CMD_SCREENS, CMD_SHOT, HDRLEN,
     IN_BUTTON, IN_CLICK, IN_HOME, IN_KEY, IN_MOVE, IN_RMOVE, IN_SCRIPT,
@@ -505,6 +505,12 @@ class Handler(socketserver.BaseRequestHandler):
                 global LOADS
                 LOADS += 1
                 return self.reply(ST_OK, b"uptime=86400\n" + (b"load=37\n" if LOADS > 1 else b""))
+            if code == CMD_LAST:
+                return self.reply(ST_OK, (
+                    b"alert=8100000F\nalert_task=0021A3C8\nnow=1546000000\nboot=1545999000\n"
+                    b"state=SYS:T/amiagent.state\nevery=60\n"
+                    b"prev=t=1545990000 boot=1545900000 chip=1800000 fast=60000000 largest=40000000 tasks=31 cmd=INFO\n"
+                    b"prev=t=1545990060 boot=1545900000 chip=1700000 fast=900000 largest=300000 tasks=33 cmd=PUTRANGE\n"))
             if code not in (CMD_PING, CMD_INFO):
                 LEASES.gate(self.who)
             if code == CMD_PING:

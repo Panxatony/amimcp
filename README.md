@@ -169,7 +169,9 @@ you backgrounded it, find it with `Status` and `Break <n> C`.
 Options: `PORT/N` (default 7846), `TOKEN/K`, `QUIET/S`, `VERBOSE/S`,
 `STARTDELAY/N/K` (seconds to wait before starting — after a reset, say),
 `WAITNET/N/K` (keep trying for a TCP/IP stack that comes up later, in seconds),
-`CX_PRIORITY/N/K` (its priority as a commodity), `NODISCOVER/S`.
+`CX_PRIORITY/N/K` (its priority as a commodity), `STATE/K` and `STATEEVERY/N/K`
+(a small file that says how the machine was doing before a crash, and how often
+to write it; off unless given), `NODISCOVER/S`.
 
 From 0.22 the agent can be **found on the network**: it answers a question sent
 by UDP to port 7846, also as a broadcast, with its ports, version and name, and
@@ -202,6 +204,8 @@ icon, *Icons/Information*, and edit:
 | `STARTDELAY=10` | wait that many seconds before starting (0.17+) |
 | `WAITNET=60` | wait up to that long for the TCP/IP stack (0.17+) |
 | `CX_PRIORITY=0` | commodity priority (0.17+) |
+| `STATE=Work:amiagent.state` | keep a few lines about memory and tasks for after a crash; a write to that disk every minute (0.19+) |
+| `STATEEVERY=60` | how often, in seconds (0.19+) |
 | `NODISCOVER` | do not answer when a client looks for agents on the network (0.22+) |
 | `DONOTWAIT` | for a copy of the icon in `SYS:WBStartup` — read by Workbench, not by the agent |
 
