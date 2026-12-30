@@ -82,7 +82,10 @@ machine.
 
 The scripting runs the other way too (agent 0.11.0+): the agent opens a local
 ARexx port, **`AMIAGENT`**, so Amiga applications and plain ARexx scripts can
-drive its input machinery themselves — no network client, no AI:
+drive its input machinery themselves — no network client, no AI. The port
+belongs to one agent at a time: a second agent started beside it runs without
+one, and takes the port over within half a minute once the first has ended
+(0.21.1+; before that it had to be started again):
 
 ```rexx
 address AMIAGENT
